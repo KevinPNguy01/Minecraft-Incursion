@@ -70,13 +70,13 @@ class NT:
         for i, x in enumerate((v, a, b, c, d)): s.put(n.inputs[i], x)
         return n.outputs[0]
 
-FOG = {"density": 1 / 6500, "start": 120.}
-SUN_AZ, SUN_EL = math.radians(158), math.radians(52)          # Tokyo, around noon
+FOG = {"density": 1 / 11000, "start": 200.}
+SUN_AZ, SUN_EL = math.radians(186), math.radians(50)          # Tokyo, around noon
 def sky(nt, d, horizon=False):
     """physical atmosphere; below eye level (the planets curve away) the horizon haze carries on"""
     s = nt.node("SeparateXYZ"); nt.link(d, s.inputs[0]); c = nt.node("CombineXYZ"); nt.link(s.outputs[0], c.inputs[0]); nt.link(s.outputs[1], c.inputs[1])
     nt.put(c.inputs[2], .035 if horizon else nt.math("MAXIMUM", s.outputs[2], .035)); k = nt.node("TexSky"); k.sky_type = "MULTIPLE_SCATTERING"; k.sun_disc = False
-    k.sun_elevation = SUN_EL; k.sun_rotation = SUN_AZ; k.air_density = 1.; k.aerosol_density = 1.2; k.ozone_density = 1.; nt.link(nt.vmath("NORMALIZE", c.outputs[0]), k.inputs[0]); return k.outputs[0], s
+    k.sun_elevation = SUN_EL; k.sun_rotation = SUN_AZ; k.air_density = 1.; k.aerosol_density = .55; k.ozone_density = 1.; nt.link(nt.vmath("NORMALIZE", c.outputs[0]), k.inputs[0]); return k.outputs[0], s
 VAL = {}                                          # value nodes that film.py animates: name -> list of sockets
 def val(nt, k, v): n = nt.node("Value"); n.outputs[0].default_value = v; VAL.setdefault(k, []).append(n.outputs[0]); return n.outputs[0]
 def setval(k, v):
@@ -129,8 +129,8 @@ def world():
         m = t.node("TexNoise"); t.link(v, m.inputs["Vector"]); m.inputs["Scale"].default_value = .21; m.inputs["Detail"].default_value = 2.
         return t.math("ADD", t.math("MULTIPLY", n.outputs[0], .62), t.math("MULTIPLY", m.outputs[0], .38))
     n0 = dens(p); n1 = dens(t.vmath("ADD", p, (.10*math.sin(SUN_AZ), .10*math.cos(SUN_AZ), 0.)))
-    cover = t.math("MULTIPLY", t.rng(n0, .52, .63), t.rng(z, .0, .10)); lit = t.rng(t.math("SUBTRACT", n0, n1), -.05, .07, .55, 1.); thick = t.rng(n0, .56, .76, 1., .62)
-    cloud = t.vmath("SCALE", (7.6, 7.9, 8.3), t.math("MULTIPLY", lit, thick)); cloud = t.mix(t.rng(z, .02, .3, .55, 0.), cloud, col)      # far clouds sink into the haze
+    cover = t.math("MULTIPLY", t.rng(n0, .515, .575), t.rng(z, .0, .10)); lit = t.rng(t.math("SUBTRACT", n0, n1), -.03, .05, .62, 1.); thick = t.rng(n0, .56, .76, 1., .62)
+    cloud = t.vmath("SCALE", (17., 17.4, 18.), t.math("MULTIPLY", lit, thick)); cloud = t.mix(t.rng(z, .02, .3, .55, 0.), cloud, col)      # far clouds sink into the haze
     b = t.node("Background"); t.link(t.mix(t.math("MULTIPLY", cover, .93), col, cloud), b.inputs[0]); t.put(b.inputs[1], val(t, "sky", .1)); o = t.node("OutputWorld"); t.link(b.outputs[0], o.inputs[0])
 
 def sun(name, az, el, power, only=None, skip=None):
@@ -149,7 +149,7 @@ def setup(samples=48):
     c = sc.cycles; c.device = "GPU"; c.samples = samples; c.use_adaptive_sampling = True; c.adaptive_threshold = .03
     c.use_denoising = True; c.denoiser = "OPENIMAGEDENOISE"; c.denoising_use_gpu = True; c.denoising_input_passes = "RGB_ALBEDO_NORMAL"
     c.max_bounces = 3; c.diffuse_bounces = 2; c.glossy_bounces = 2; c.transparent_max_bounces = 8; c.volume_bounces = 2; c.caustics_reflective = False; c.sample_clamp_indirect = 6
-    sc.render.use_persistent_data = True; sc.view_settings.view_transform = "AgX"; sc.view_settings.look = "AgX - Base Contrast"
+    sc.render.use_persistent_data = True; sc.view_settings.view_transform = "AgX"; sc.view_settings.look = "AgX - Medium High Contrast"
     return sc
 
 def camera(name, lens, w, h):

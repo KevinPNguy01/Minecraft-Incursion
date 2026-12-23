@@ -184,12 +184,12 @@ for f in range(n):
         t = (f + u/SUB)/FPS; sp = sep(t); vs = (sep(t) - sep(t + dt))/dt; sh = t >= T_SHOCK
         ne = step(t, dt, sp, vs, wave(t) if t - dt >= T_SHOCK else 0., wave(t + dt), sh, C, RAD, W, P, V, Q, O, S, H, head, nxt, TL, TU, ev, f*SUB + u); tot += ne
         if ne:
-            e = ev[rng.integers(0, ne, min(40, 5 + ne//2))]; m = len(e); an = rng.random(m)*6.283
-            puff(e + rng.normal(0, 4, (m, 3)), np.stack([np.cos(an)*9, np.sin(an)*9, rng.normal(0, 4, m) - vs*.2], -1), rng.uniform(9, 24, m), rng.uniform(6, 13, m), (rng.random(m) < .12)*.7)
+            e = ev[rng.integers(0, ne, min(48, 8 + ne))]; m = len(e); an = rng.random(m)*6.283
+            puff(e + rng.normal(0, 4, (m, 3)), np.stack([np.cos(an)*9, np.sin(an)*9, rng.normal(0, 4, m) - vs*.2], -1), rng.uniform(13, 34, m), rng.uniform(8, 16, m), (rng.random(m) < .12)*.7)
             e = ev[rng.integers(0, ne, min(60, 6 + ne))]; m = len(e); v = rng.normal(0, 1, (m, 3)); v *= (rng.uniform(8, 48, m)/np.linalg.norm(v, axis=1))[:, None]; bits(e, v, rng.random(m) < .5)
         fr_ = np.nonzero(S == 1)[0]
         if len(fr_) and not sh:
-            e = fr_[rng.integers(0, len(fr_), min(14, 1 + len(fr_)//60))]; m = len(e); puff(P[e] + rng.normal(0, 2, (m, 3)), V[e]*.35, rng.uniform(5, 13, m), rng.uniform(4, 9, m), np.zeros(m))
+            e = fr_[rng.integers(0, len(fr_), min(26, 1 + len(fr_)//30))]; m = len(e); puff(P[e] + rng.normal(0, 2, (m, 3)), V[e]*.35, rng.uniform(7, 19, m), rng.uniform(5, 11, m), np.zeros(m))
         if sh and t < T_HIT + .5:
             m = 230; an = rng.random(m)*6.283; r = np.maximum(wave(t) - rng.exponential(38, m), 1); hh = rng.random(m); zz = -r*r/2/R + hh*(sp + r*r/R); d_ = np.stack([np.cos(an), np.sin(an)], -1)
             puff(np.c_[d_*r[:, None], zz], np.c_[d_*WAVE*.72, rng.normal(0, 8, m)], rng.uniform(26, 58, m), rng.uniform(2.5, 5, m), (rng.random(m) < .4*np.exp(-r/150))*.9)
