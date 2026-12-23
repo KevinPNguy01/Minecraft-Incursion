@@ -85,13 +85,17 @@ class NT:
         return n.outputs[0]
 
 FOG = {"density": 1 / 11000, "start": 200.}
-SUN_AZ, SUN_EL = math.radians(186), math.radians(50)          # Tokyo, around noon
+SUN_AZ, SUN_EL = math.radians(214), math.radians(41)          # Tokyo, about two in the afternoon
 def sky(nt, d, horizon=False):
     """physical atmosphere; below eye level (the planets curve away) the horizon haze carries on"""
     s = nt.node("SeparateXYZ"); nt.link(d, s.inputs[0]); c = nt.node("CombineXYZ"); nt.link(s.outputs[0], c.inputs[0]); nt.link(s.outputs[1], c.inputs[1])
-    nt.put(c.inputs[2], .035 if horizon else nt.math("MAXIMUM", s.outputs[2], .035)); k = nt.node("TexSky"); k.sky_type = "MULTIPLE_SCATTERING"; k.sun_disc = False
+    lo = val(nt, "skymin", .035); nt.put(c.inputs[2], lo if horizon else nt.math("MAXIMUM", nt.math("ABSOLUTE", s.outputs[2]), lo)); k = nt.node("TexSky"); k.sky_type = "MULTIPLE_SCATTERING"; k.sun_disc = False
     k.sun_elevation = SUN_EL; k.sun_rotation = SUN_AZ; k.air_density = 1.; k.aerosol_density = .55; k.ozone_density = 1.; SKIES.append(k); nt.link(nt.vmath("NORMALIZE", c.outputs[0]), k.inputs[0]); return k.outputs[0], s
 SKIES = []                                        # sky nodes, for sethaze
+def setband(low, bright):
+    """sky between the planets: low = height (sine) whose colour fills the band, higher is bluer; bright = visible sky only"""
+    setval("skymin", low); setval("skyvis", bright)
+def setcontrast(i): bpy.context.scene.view_settings.look = "AgX - " + ("Medium High Contrast", "Base Contrast", "Medium Low Contrast")[int(i)]
 def sethaze(fog, aerosol=.55):
     """fog: share of the normal haze over the city (1 = normal); aerosol: whiteness of the sky near the horizon"""
     setval("fog", FOG["density"]*fog)
@@ -106,7 +110,7 @@ def fogged(nt, shader):
     cam = nt.node("CameraData"); d = nt.math("MAXIMUM", nt.math("SUBTRACT", cam.outputs["View Distance"], FOG["start"]), 0.)
     f = nt.math("SUBTRACT", 1., nt.math("EXPONENT", nt.math("MULTIPLY", d, nt.math("MULTIPLY", val(nt, "fog", FOG["density"]), -1.))))
     lp = nt.node("LightPath"); f = nt.math("MULTIPLY", f, lp.outputs["Is Camera Ray"])
-    e = nt.node("Emission"); nt.link(sky(nt, nt.vmath("SCALE", nt.node("NewGeometry").outputs["Incoming"], -1.), True)[0], e.inputs[0]); nt.put(e.inputs[1], val(nt, "sky", .1))
+    e = nt.node("Emission"); nt.link(sky(nt, nt.vmath("SCALE", nt.node("NewGeometry").outputs["Incoming"], -1.), True)[0], e.inputs[0]); nt.put(e.inputs[1], nt.math("MULTIPLY", val(nt, "sky", .1), val(nt, "skyvis", 1.)))
     m = nt.node("MixShader"); nt.put(m.inputs[0], f); nt.link(shader, m.inputs[1]); nt.link(e.outputs[0], m.inputs[2]); return m.outputs[0]
 
 def new_mat(name):
@@ -147,9 +151,9 @@ def CITY():
 
 def world():
     w = bpy.data.worlds.new("noon"); w.use_nodes = True; bpy.context.scene.world = w; t = NT(w.node_tree)
-    d = t.vmath("NORMALIZE", t.node("TexCoord").outputs["Generated"]); col, s = sky(t, d); z = s.outputs[2]
+    d = t.vmath("NORMALIZE", t.node("TexCoord").outputs["Generated"]); col, s = sky(t, d); z = t.math("ABSOLUTE", s.outputs[2]); under = t.math("LESS_THAN", s.outputs[2], 0.)      # below eye level: the upper planet's own sky, mirrored
     # fair-weather cloud deck 1.6 km up, on a curved shell; lit side found by sampling again towards the sun
-    q = t.math("DIVIDE", 1., t.math("ADD", t.math("MAXIMUM", z, 0.), .11)); p = t.vmath("MULTIPLY", t.vmath("SCALE", d, q), (1., 1., 0.))
+    q = t.math("DIVIDE", 1., t.math("ADD", t.math("MAXIMUM", z, 0.), .11)); p = t.vmath("ADD", t.vmath("MULTIPLY", t.vmath("SCALE", d, q), (1., 1., 0.)), t.vmath("SCALE", (19.2, 11.6, 0.), under))      # other clouds than the lower planet has
     def dens(v):
         n = t.node("TexNoise"); t.link(v, n.inputs["Vector"]); n.inputs["Scale"].default_value = .62; n.inputs["Detail"].default_value = 11.; n.inputs["Roughness"].default_value = .56; n.inputs["Distortion"].default_value = .25
         m = t.node("TexNoise"); t.link(v, m.inputs["Vector"]); m.inputs["Scale"].default_value = .21; m.inputs["Detail"].default_value = 2.
@@ -157,12 +161,12 @@ def world():
     n0 = dens(p); n1 = dens(t.vmath("ADD", p, (.10*math.sin(SUN_AZ), .10*math.cos(SUN_AZ), 0.)))
     cover = t.math("MULTIPLY", t.rng(n0, .515, .575), t.rng(z, .0, .10)); lit = t.rng(t.math("SUBTRACT", n0, n1), -.03, .05, .62, 1.); thick = t.rng(n0, .56, .76, 1., .62)
     cloud = t.vmath("SCALE", (17., 17.4, 18.), t.math("MULTIPLY", lit, thick)); cloud = t.mix(t.rng(z, .02, .3, .55, 0.), cloud, col)      # far clouds sink into the haze
-    b = t.node("Background"); t.link(t.mix(t.math("MULTIPLY", cover, .93), col, cloud), b.inputs[0]); fl = t.math("ADD", 1., t.math("MULTIPLY", t.math("SUBTRACT", val(t, "fill", 1.), 1.), t.math("SUBTRACT", 1., t.node("LightPath").outputs["Is Camera Ray"])))      # fill: more skylight in the shadows, same sky in the picture
-    t.put(b.inputs[1], t.math("MULTIPLY", val(t, "sky", .1), fl)); o = t.node("OutputWorld"); t.link(b.outputs[0], o.inputs[0])
+    b = t.node("Background"); t.link(t.mix(t.math("MULTIPLY", cover, .93), col, cloud), b.inputs[0]); fl = t.math("ADD", 1., t.math("MULTIPLY", t.math("SUBTRACT", val(t, "fill", 1.), 1.), t.math("SUBTRACT", 1., t.node("LightPath").outputs["Is Camera Ray"]))); fl = t.math("ADD", fl, t.math("MULTIPLY", t.math("SUBTRACT", val(t, "skyvis", 1.), 1.), t.node("LightPath").outputs["Is Camera Ray"]))      # fill: more skylight in the shadows, same sky in the picture
+    t.put(b.inputs[1], t.math("MULTIPLY", val(t, "skyw", .1), fl)); o = t.node("OutputWorld"); t.link(b.outputs[0], o.inputs[0])
 
 def sun(name, az, el, power, only=None, skip=None):
     """only: collection it lights, skip: objects that do not block it"""
-    l = bpy.data.lights.new(name, "SUN"); l.energy = power; l.color = (1., .955, .89); l.angle = math.radians(.53)
+    l = bpy.data.lights.new(name, "SUN"); l.energy = power; l.color = (1., .925, .83); l.angle = math.radians(.53)
     o = bpy.data.objects.new(name, l); bpy.context.scene.collection.objects.link(o); o.rotation_euler = (math.pi / 2 - el, 0, math.pi - az)
     if only: o.light_linking.receiver_collection = only
     if skip: o.light_linking.blocker_collection = skip

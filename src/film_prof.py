@@ -6,7 +6,7 @@ import io
 import openvdb
 A = sys.argv[sys.argv.index("--") + 1:]; OUT, SCALE, SAMPLES = A[0], int(A[1]), int(A[2])
 FR = [int(x) for x in A[3].split(",")] if ":" not in A[3] else list(range(*[int(x) for x in A[3].split(":")]))
-FORMATS = (A[4] if len(A) > 4 else "wide,tall").split(","); SIM = "D:/planets-colliding/simdata"; os.makedirs(OUT, exist_ok=True)
+FORMATS = (A[4] if len(A) > 4 else "wide,tall").split(","); SIM = "D:/planets-colliding/simdata2"; os.makedirs(OUT, exist_ok=True)
 T0 = time.time(); sc = setup(SAMPLES)
 if FLAT:
     sc.render.engine = "BLENDER_WORKBENCH"; s_ = sc.display.shading; s_.light = "STUDIO"; s_.color_type = "VERTEX"; s_.show_cavity = True; s_.cavity_type = "SCREEN"; s_.background_type = "VIEWPORT"; s_.background_color = (.50, .66, .85); sc.display.render_aa = "FXAA"; sc.view_settings.view_transform = "Standard"; sc.view_settings.look = "None"
@@ -65,7 +65,7 @@ def set_dust(z, f):
     p = f"{VDB}/{f:04d}.vdb"; openvdb.write(p, grids=gs); dv.filepath = p; dv.grids.load()
 m, t = new_mat("bits"); p = t.node("BsdfPrincipled"); at = lambda k: t.node("Attribute", attribute_name=k); t.link(at("col").outputs["Color"], p.inputs["Base Color"]); p.inputs["Roughness"].default_value = .85
 h = at("heat").outputs["Fac"]; t.link(t.mix(h, (1., .15, .02, 1), (1., .55, .2, 1)), p.inputs["Emission Color"]); t.link(t.math("MULTIPLY", t.math("POWER", h, 2.), 16.), p.inputs["Emission Strength"]); o = t.node("OutputMaterial"); t.link(fogged(t, p.outputs[0]), o.inputs[0]); m.cycles.emission_sampling = "NONE"
-bits = soup("bits", 30000*6, m, atts=(("col", "FLOAT_COLOR"), ("heat", "FLOAT")))
+bits = soup("bits", NB*6, m, atts=(("col", "FLOAT_COLOR"), ("heat", "FLOAT")))
 CUBE = np.array([[[1,-1,-1],[1,1,-1],[1,1,1],[1,-1,1]], [[-1,1,-1],[-1,-1,-1],[-1,-1,1],[-1,1,1]], [[1,1,-1],[-1,1,-1],[-1,1,1],[1,1,1]], [[-1,-1,-1],[1,-1,-1],[1,-1,1],[-1,-1,1]], [[-1,-1,1],[1,-1,1],[1,1,1],[-1,1,1]], [[-1,1,-1],[1,1,-1],[1,-1,-1],[-1,-1,-1]]], np.float32)/2
 def rot(q):
     w, x, y, z = q.T; return np.stack([1-2*(y*y+z*z), 2*(x*y-w*z), 2*(x*z+w*y), 2*(x*y+w*z), 1-2*(x*x+z*z), 2*(y*z-w*x), 2*(x*z-w*y), 2*(y*z+w*x), 1-2*(x*x+y*y)], -1).reshape(-1, 3, 3)
@@ -79,13 +79,15 @@ world(); cu, cl = bpy.data.collections.new("upper"), bpy.data.collections.new("l
 for o in list(sc.collection.objects):
     if o.type in ("MESH", "VOLUME") and o is not shell: (cu if o.name.startswith("up") else cl).objects.link(o)
 # noon on both worlds: the lower city is not eclipsed by the other planet, and the upper one has its own sun
-SUNS = sun("sun", SUN_AZ, SUN_EL, 4.2, cl, cl), sun("sun2", SUN_AZ, -math.radians(38), 2.6, cu, cu); cams = {"wide": camera("wide", CAM["wide"], 16, 9), "tall": camera("tall", CAM["tall"], 9, 16), "both": camera("both", CAM["wide"], 16, 9)}; RES = {"wide": (1920, 1080), "tall": (1080, 1920), "both": (1920, 1560)}   # both: cropped to the two formats for the mock
+SUNS = sun("sun", SUN_AZ, SUN_EL, 4.2, cl, cl), sun("sun2", SUN_AZ, -math.radians(34), 2.6, cu, cu); cams = {"wide": camera("wide", CAM["wide"], 16, 9), "tall": camera("tall", CAM["tall"], 9, 16), "both": camera("both", CAM["wide"], 16, 9)}; RES = {"wide": (1920, 1080), "tall": (1080, 1920), "both": (1920, 1560)}   # both: cropped to the two formats for the mock
 smooth = lambda k, w: np.convolve(np.r_[np.full(w, LOG[0, k]), LOG[:, k], np.full(w, LOG[-1, k])], np.ones(2*w+1)/(2*w+1), "valid"); cnt = smooth(1, 4); cpos = np.stack([smooth(k, 8) for k in (3, 4, 5)], -1)
 def shake(t, s): return sum(math.sin(t*w + s*p)*a for w, p, a in ((7.1, 1.3, .5), (12.7, 2.1, .3), (23.3, 4.7, .2)))
 b = math.radians(CAM["bear"]); fwd = np.array([-math.sin(b), -math.cos(b), 0]); side = np.array([-math.cos(b), math.sin(b), 0])
+BASE = []
 def frame(f):
     T1 = time.time(); t_ = 0. if WALK else f/FPS; sp = walk.sep(f/FPS) if WALK else sep(t_); z = np.load(f"{SIM}/{0 if WALK else f:04d}.npz"); live = np.full(len(mc), -1); live[z["i"]] = np.arange(len(z["i"])); Rm = rot(z["q"]); rs = wave(t_)
     for o in upper: o.location.z = sp
+    if BASE and frame.dim != dim(sp): frame.dim = a_, k_ = dim(sp); SUNS[0].data.energy = BASE[1]*a_; SUNS[1].data.energy = BASE[1]*.62*a_; setval("skyw", BASE[0]*k_)      # the closing planet dims the day
     for o, u, inv, rel, rest, ff, up in rigid:
         if f < ff and not o.get("dirty"): continue
         k = live[u]; on = k >= 0; M = np.tile(np.eye(3, dtype=np.float32), (len(u), 1, 1)); M[on] = Rm[k[on]]; P = mc[u].copy(); P[on] = z["p"][k[on]] - ([0, 0, sp] if up else 0)
@@ -93,7 +95,7 @@ def frame(f):
         h = np.zeros(len(u), np.float32); h[on] = z["h"][k[on]]; o.data.attributes["heat"].data.foreach_set("value", h[inv]); o.data.update(); o["dirty"] = 1
     # camera: halfway between the planets, slowly drifting back; shaking grows with the damage
     q_ = float(np.interp(t_, [0, T_CONTACT, T_SHOCK, T_END], [0, 3.3, 18, 22]))      # the camera move was laid out on the 22 s cut
-    push = float(CAM["dist"] - 120*(1 - min(1., t_/T_HIT))); near = max(0., 1 - abs(rs - push)/260) if rs else 0; amp = .12*min(1, max(0, (q_ - 3.3)/2)) + .55*max(0, (q_ - 12)/6)**2*(t_ < T_SHOCK) + (1.2 + 5*near if t_ >= T_SHOCK else 0)
+    push = float(CAM["dist"] - DRIFT_BACK*(1 - min(1., t_/T_HIT))); near = max(0., 1 - abs(rs - push)/260) if rs else 0; amp = .12*min(1, max(0, (q_ - 3.3)/2)) + .55*max(0, (q_ - 12)/6)**2*(t_ < T_SHOCK) + (1.2 + 5*near if t_ >= T_SHOCK else 0)
     pos = np.array([push*math.sin(b), push*math.cos(b), sp/2]) + (side*shake(t_, 1) + np.array([0, 0, 1])*shake(t_, 2))*amp*.6
     for k in FORMATS:
         pt = shake(t_, 3)*amp*.35; p = math.radians(pt); yw = shake(t_, 5)*amp*.004
@@ -103,32 +105,61 @@ def frame(f):
         if frame.still: return                   # nothing has broken yet: touching any mesh makes Cycles reload the whole city
         frame.still = True
     set_dust(z, f); DRIFT.inputs[2].default_value = -t_*1.5
-    n = len(z["bp"]); v = np.zeros((30000, 6, 4, 3), np.float32); v[:] = [0, 0, -900]; i = z["bi"]; ax = np.stack([np.sin(i*1.7), np.cos(i*2.3), np.sin(i*3.1)], -1); ax /= np.linalg.norm(ax, axis=1)[:, None] + 1e-6; w = z["ba"]*(1 + i % 4)*.8
+    n = len(z["bp"]); v = np.zeros((NB, 6, 4, 3), np.float32); v[:] = [0, 0, -900]; i = z["bi"]; ax = np.stack([np.sin(i*1.7), np.cos(i*2.3), np.sin(i*3.1)], -1); ax /= np.linalg.norm(ax, axis=1)[:, None] + 1e-6; w = z["ba"]*(1 + i % 4)*.8
     v[:n] = np.einsum("nij,fkj->nfki", rot(np.c_[np.cos(w/2), ax*np.sin(w/2)[:, None]]), CUBE)*z["bs"][:, None, None, None] + z["bp"][:, None, None]; bits.data.vertices.foreach_set("co", v.ravel())
-    c = np.ones((30000, 6, 4), np.float32); c[:n, :, :3] = z["bc"][:, None]; h = np.zeros((30000, 6), np.float32); h[:n] = z["bh"][:, None]; bits.data.attributes["col"].data.foreach_set("color", c.ravel()); bits.data.attributes["heat"].data.foreach_set("value", h.ravel()); bits.data.update()
+    c = np.ones((NB, 6, 4), np.float32); c[:n, :, :3] = z["bc"][:, None]; h = np.zeros((NB, 6), np.float32); h[:n] = z["bh"][:, None]; bits.data.attributes["col"].data.foreach_set("color", c.ravel()); bits.data.attributes["heat"].data.foreach_set("value", h.ravel()); bits.data.update()
     # light of the impact
     i = min(f, len(LOG) - 1); spark.location = cpos[i] + [0, 0, 0] - fwd*14; spark.data.energy = 3.5e5*min(1.6, cnt[i]/3)*(.75 + .25*shake(t_*3, 4)) if t_ > T_CONTACT else 0; core.location = (0, 0, sp*.5)
-    fl = max(0, t_ - T_SHOCK); core.data.energy = 1.4e7*min(1, fl/.8)*math.exp(-fl/2.5)
-    shell.scale = [max(rs, .01)]*3; shell.location = (0, 0, sp*.45); shell.hide_render = rs == 0 or rs > push - 12
-frame.still = False
+    fl = max(0, t_ - T_SHOCK); core.data.energy = 0.      # no fireball: the wave comes from the crushing cities
+    shell.scale = [max(rs, .01)]*3; shell.location = (0, 0, sp*.45); shell.hide_render = True
+frame.still = False; frame.dim = None
 if FLAT:                                        # one animation render, so the untouched city stays on the GPU
     b_ = bits.data.color_attributes.new(name="flat", type="BYTE_COLOR", domain="CORNER"); bits.data.color_attributes.active_color = b_; shell.hide_render = True
     def step(scene, *_):
-        f = scene.frame_current; frame(f); shell.hide_render = True; z = np.load(f"{SIM}/{f:04d}.npz"); c = np.ones((30000, 24, 4), np.float32); c[:len(z["bc"]), :, :3] = z["bc"][:, None]; bits.data.color_attributes["flat"].data.foreach_set("color", c.ravel()); bits.data.update()
+        f = scene.frame_current; frame(f); shell.hide_render = True; z = np.load(f"{SIM}/{f:04d}.npz"); c = np.ones((NB, 24, 4), np.float32); c[:len(z["bc"]), :, :3] = z["bc"][:, None]; bits.data.color_attributes["flat"].data.foreach_set("color", c.ravel()); bits.data.update()
     bpy.app.handlers.frame_change_pre.append(step); sc.frame_start, sc.frame_end, sc.frame_step = FR[0], FR[-1], (FR[1] - FR[0] if len(FR) > 1 else 1)
     for k in FORMATS:
         T1 = time.time(); sc.camera = cams[k]; sc.render.resolution_x, sc.render.resolution_y = RES[k]; sc.render.resolution_percentage = SCALE; os.makedirs(f"{OUT}/{k}", exist_ok=True); sc.render.filepath = f"{OUT}/{k}/####.png"; bpy.ops.render.render(animation=True); print(f"TIME {k} {len(FR)} frames {time.time()-T1:.0f}s", flush=True)
     sys.exit()
+import cProfile, pstats
+L_=[.045,5]; BASE[:]=L_
+sc.camera=cams["tall"]; sc.render.resolution_x, sc.render.resolution_y = RES["tall"]; sc.render.resolution_percentage=10; sc.cycles.samples=1
+def go(n):
+    t=time.time(); sc.render.filepath=f"{OUT}/x.png"; bpy.ops.render.render(write_still=True); print(f"TIME render {n} {time.time()-t:.1f}s",flush=True)
+frame(300); go("first")
+go("nothing changed")
+for q in (301,302):
+    t=time.time(); p=cProfile.Profile(); p.enable(); frame(q); p.disable(); print(f"TIME python frame {q} {time.time()-t:.1f}s",flush=True)
+    st=pstats.Stats(p); [print("TIME   ",round(v[2],2),k[2][:60],flush=True) for k,v in sorted(st.stats.items(),key=lambda x:-x[1][2])[:9]]
+    go("after frame()")
+z=np.load(f"{SIM}/0303.npz"); set_dust(z,303); go("dust only")
+bits.data.update(); go("bits only")
+rigid[0][0].data.update(); go("one group only")
+[r[0].data.update() for r in rigid]; go("all groups")
+dust.hide_render=True; go("dust hidden")
+print("TIME quads", [len(r[2]) for r in rigid][:3], len(rigid)); sys.exit()
 if os.environ.get("ANIM"):                       # one animation render per format: the city stays on the graphics card between frames (one look only)
     look, _, cy = os.environ["LOOKS"].partition("@"); [setattr(sc.cycles, a, type(getattr(sc.cycles, a))(float(b))) for a, b in (x.split("=") for x in cy.split("&") if x)]; sc.render.use_overwrite = False      # finished frames are kept, so a restart carries on
-    L_ = [float(x) for x in look.split(":")]; setval("sky", L_[0]); SUNS[0].data.energy = L_[1]; SUNS[1].data.energy = L_[1]*.62; sc.view_settings.exposure = L_[2]
+    L_ = [float(x) for x in look.split(":")]; BASE[:] = L_; setval("sky", L_[0]); setval("skyw", L_[0]); SUNS[0].data.energy = L_[1]; SUNS[1].data.energy = L_[1]*.62; sc.view_settings.exposure = L_[2]
     if len(L_) > 3: setval("dust", L_[3])
     if len(L_) > 4: SUNS[0].data.angle = SUNS[1].data.angle = math.radians(L_[4])
     if len(L_) > 5: setval("fill", L_[5])
     if len(L_) > 6: sethaze(*L_[6:8])        # haze share : sky aerosol
+    if len(L_) > 8: setcontrast(L_[8])        # 0 strong, 1 medium, 2 soft
+    if len(L_) > 10: setband(L_[9], L_[10])        # sky between the planets
     bpy.app.handlers.frame_change_pre.append(lambda scene, *_: frame(scene.frame_current)); LT = [time.time()]
     def wrote(*_): n = time.time(); print(f"TIME f{sc.frame_current} {n-LT[0]:.1f}s", flush=True); LT[0] = n
     bpy.app.handlers.render_write.append(wrote); sc.frame_start, sc.frame_end, sc.frame_step = FR[0], FR[-1], (FR[1] - FR[0] if len(FR) > 1 else 1)
+    if os.environ.get("BENCH"):              # name:setting=value&...;name:...  same frames with different settings, one load
+        import random; k = FORMATS[0]; sc.camera = cams[k]; sc.render.resolution_x, sc.render.resolution_y = RES[k]; sc.render.use_overwrite = True
+        for q in os.environ["BENCH"].split(";"):
+            n_, _, st = q.partition(":"); sc.render.resolution_percentage = SCALE
+            for a_, v_ in (x.split("=") for x in st.split("&") if x):
+                if a_ == "png": sc.render.image_settings.compression = int(v_)
+                elif a_ == "pct": sc.render.resolution_percentage = int(v_)
+                else: setattr(sc.cycles, a_, type(getattr(sc.cycles, a_))(float(v_)))
+            sc.render.filepath = f"{OUT}/{n_}/####.png"; print(f"TIME == {n_} {st}", flush=True); LT[0] = time.time(); bpy.ops.render.render(animation=True)
+        sys.exit()
     for k in FORMATS: sc.camera = cams[k]; sc.render.resolution_x, sc.render.resolution_y = RES[k]; sc.render.resolution_percentage = SCALE; os.makedirs(f"{OUT}/{k}", exist_ok=True); sc.render.filepath = f"{OUT}/{k}/####.png"; bpy.ops.render.render(animation=True)
     sys.exit()
 for f in FR:
@@ -136,11 +167,14 @@ for f in FR:
     for look in os.environ.get("LOOKS", "").split(","):    # sky:sun:exposure[:dust[:sun size in degrees]], for comparing looks
       if look:
         look, _, cy = look.partition("@"); [setattr(sc.cycles, a, type(getattr(sc.cycles, a))(float(b))) for a, b in (x.split("=") for x in cy.split("&") if x)]      # @cycles_setting=value&... for tests
-        L_ = [float(x) for x in look.split(":")]; setval("sky", L_[0]); SUNS[0].data.energy = L_[1]; SUNS[1].data.energy = L_[1]*.62; sc.view_settings.exposure = L_[2]
+        L_ = [float(x) for x in look.split(":")]; BASE[:] = L_; setval("sky", L_[0]); setval("skyw", L_[0]); SUNS[0].data.energy = L_[1]; SUNS[1].data.energy = L_[1]*.62; sc.view_settings.exposure = L_[2]
         if len(L_) > 3: setval("dust", L_[3])
         if len(L_) > 4: SUNS[0].data.angle = SUNS[1].data.angle = math.radians(L_[4])     # size of the sun: bigger = softer shadows
         if len(L_) > 5: setval("fill", L_[5])                                                    # extra skylight in the shadows
         if len(L_) > 6: sethaze(*L_[6:8])        # haze share : sky aerosol
+        if len(L_) > 8: setcontrast(L_[8])        # 0 strong, 1 medium, 2 soft
+        if len(L_) > 10: setband(L_[9], L_[10])        # sky between the planets
+      if BASE: a_, k_ = dim(walk.sep(f/FPS) if WALK else sep(f/FPS)); SUNS[0].data.energy = BASE[1]*a_; SUNS[1].data.energy = BASE[1]*.62*a_; setval("skyw", BASE[0]*k_)
       for k in FORMATS:
         sc.camera = cams[k]; sc.render.resolution_x, sc.render.resolution_y = RES[k]; sc.render.resolution_percentage = SCALE; os.makedirs(f"{OUT}/{k}", exist_ok=True); sc.render.filepath = f"{OUT}/{k}/{f:04d}{look.replace(':', '_')}{cy.replace("=", "_").replace("&", "_")}.png"; T3 = time.time(); bpy.ops.render.render(write_still=True); print(f"TIME f{f} {look}{cy} {time.time()-T3:.1f}s", flush=True)
     print(f"TIME f{f} t={t_:.1f} update {T2-T1:.1f}s render {time.time()-T2:.1f}s", flush=True)
