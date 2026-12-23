@@ -26,10 +26,14 @@ if __name__ == "__main__":
         del d
     s = sc.display.shading; s.light = "STUDIO"; s.color_type = "OBJECT"; s.show_cavity = True; s.cavity_type = "SCREEN"; s.show_shadows = False; s.background_type = "VIEWPORT"; s.background_color = (.50, .66, .85); sc.display.render_aa = "5"
     sc.view_settings.view_transform = "Standard"; cams = {"wide": camera("wide", 20, 16, 9), "tall": camera("tall", 21, 9, 16)}; RES = {"wide": (1280, 720), "tall": (720, 1280)}; print(f"TIME load {time.time()-T0:.0f}s", flush=True)
+    # keyframe everything, then render as one animation per format: the cities stay on the GPU between frames
     for f in FR:
-        T1 = time.time(); t = f/FPS; p, h, pitch, yaw, roll = shot(t); pos = bend(np.array([p[0], p[1], h])).astype(float); fw = -np.array([p[0], p[1], 0])/np.linalg.norm(p); sd = np.array([fw[1], -fw[0], 0]); fw = fw + sd*math.radians(yaw)
-        for o in upper: o.location.z = sep(t)
+        t = f/FPS; p, h, pitch, yaw, roll = shot(t); pos = bend(np.array([p[0], p[1], h])).astype(float); fw = -np.array([p[0], p[1], 0])/np.linalg.norm(p); sd = np.array([fw[1], -fw[0], 0]); fw = fw + sd*math.radians(yaw)
+        for o in upper: o.location.z = sep(t); o.keyframe_insert("location", index=2, frame=f)
         for k in FMT:
-            a = math.radians(pitch[k]); aim(cams[k], pos.tolist(), (pos + 100*(fw*math.cos(a) + np.array([0, 0, 1])*math.sin(a))).tolist(), (0, 0, 1), math.radians(roll)); sc.camera = cams[k]; sc.render.resolution_x, sc.render.resolution_y = RES[k]
-            os.makedirs(f"{OUT}/{k}", exist_ok=True); sc.render.filepath = f"{OUT}/{k}/{f:04d}.png"; bpy.ops.render.render(write_still=True)
-        if f % 24 == 0 or len(FR) < 12: print(f"TIME f{f} {time.time()-T1:.2f}s", flush=True)
+            a = math.radians(pitch[k]); c = cams[k]; aim(c, pos.tolist(), (pos + 100*(fw*math.cos(a) + np.array([0, 0, 1])*math.sin(a))).tolist(), (0, 0, 1), math.radians(roll))
+            c.rotation_mode = "QUATERNION"; c.rotation_quaternion = c.matrix_world.to_quaternion(); c.keyframe_insert("location", frame=f); c.keyframe_insert("rotation_quaternion", frame=f)
+    sc.frame_start, sc.frame_end, sc.frame_step = FR[0], FR[-1], (FR[1] - FR[0] if len(FR) > 1 else 1); sc.render.use_persistent_data = True; sc.render.fps = FPS
+    for k in FMT:
+        T1 = time.time(); os.makedirs(f"{OUT}/{k}", exist_ok=True); sc.camera = cams[k]; sc.render.resolution_x, sc.render.resolution_y = RES[k]; sc.render.filepath = f"{OUT}/{k}/####.png"
+        bpy.ops.render.render(animation=True); print(f"TIME {k} {len(FR)} frames {time.time()-T1:.0f}s", flush=True)
