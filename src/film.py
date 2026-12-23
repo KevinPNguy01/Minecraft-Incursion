@@ -7,7 +7,10 @@ import openvdb
 A = sys.argv[sys.argv.index("--") + 1:]; OUT, SCALE, SAMPLES = A[0], int(A[1]), int(A[2])
 FR = [int(x) for x in A[3].split(",")] if ":" not in A[3] else list(range(*[int(x) for x in A[3].split(":")]))
 FORMATS = (A[4] if len(A) > 4 else "wide,tall").split(","); SIM = "D:/planets-colliding/simdata"; os.makedirs(OUT, exist_ok=True)
-T0 = time.time(); sc = setup(SAMPLES); meta = np.load(SIM + "/meta.npz"); LOG = meta["log"]; mc, mlay, mlid, mfirst = (meta[k] for k in ("c", "layer", "lid", "first"))
+T0 = time.time(); sc = setup(SAMPLES)
+if FLAT:
+    sc.render.engine = "BLENDER_WORKBENCH"; s_ = sc.display.shading; s_.light = "STUDIO"; s_.color_type = "VERTEX"; s_.show_cavity = True; s_.cavity_type = "SCREEN"; s_.background_type = "VIEWPORT"; s_.background_color = (.50, .66, .85); sc.display.render_aa = "FXAA"; sc.view_settings.view_transform = "Standard"; sc.view_settings.look = "None"
+meta = np.load(SIM + "/meta.npz"); LOG = meta["log"]; mc, mlay, mlid, mfirst = (meta[k] for k in ("c", "layer", "lid", "first"))
 rigid = []; upper = []                            # rigid: (object, faces' piece index, rest corners - centre, first frame, is upper)
 last = max(FR)
 def plates(name, up):
@@ -22,6 +25,7 @@ def plates(name, up):
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__))); TILE = np.array(json.load(open(K + "/atlas.json"))["rubble"], np.float32)
 for li, name in enumerate(("low1", "low2", "up1", "up2", "low4", "up4")):
     d = load(name); up = name.startswith("up"); ob = []
+    if FLAT and name == "up1": p_ = d["pos"][:, 0]; d["avg"] = d["avg"].copy(); d["avg"][(np.abs(p_[:, :2]).max(1) < 36) & (p_[:, 2] < -50)] = (.80, .66, .25)
     if li < 4:
         sel = np.nonzero(mlay == li)[0]; ix = np.full(len(d["chunk"]), -1); m = d["chunk"] > 0; ix[m] = sel[np.searchsorted(mlid[sel], d["chunk"][m])]
         ff = np.where(ix >= 0, mfirst[ix], 9999); mv = ff <= last; ob.append(mesh(name, d, np.nonzero(~mv)[0])); ob.append(mesh(name + "_plate", plates(name, up)))
@@ -32,7 +36,7 @@ for li, name in enumerate(("low1", "low2", "up1", "up2", "low4", "up4")):
     else: ob.append(mesh(name, d))
     if up: upper += [o for o in ob if o]
     for o in ob:                               # a second, invisible-sized user keeps Cycles from re-baking moved objects
-        if o and up: q_ = bpy.data.objects.new(o.name + "_i", o.data); q_.scale = (1e-6,)*3; q_.location = (0, 0, -2000); sc.collection.objects.link(q_)
+        if o and up and not FLAT: q_ = bpy.data.objects.new(o.name + "_i", o.data); q_.scale = (1e-6,)*3; q_.location = (0, 0, -2000); sc.collection.objects.link(q_)
     del d
 print(f"TIME load {time.time()-T0:.0f}s, {len(rigid)} moving groups, {sum(len(r[2]) for r in rigid)/1e6:.1f}M moving quads", flush=True)
 # ---- dust sprites and loose blocks: fixed-size meshes, updated every frame
@@ -76,7 +80,7 @@ SUNS = sun("sun", SUN_AZ, SUN_EL, 4.2, cl, cl), sun("sun2", SUN_AZ, -math.radian
 smooth = lambda k, w: np.convolve(np.r_[np.full(w, LOG[0, k]), LOG[:, k], np.full(w, LOG[-1, k])], np.ones(2*w+1)/(2*w+1), "valid"); cnt = smooth(1, 4); cpos = np.stack([smooth(k, 8) for k in (3, 4, 5)], -1)
 def shake(t, s): return sum(math.sin(t*w + s*p)*a for w, p, a in ((7.1, 1.3, .5), (12.7, 2.1, .3), (23.3, 4.7, .2)))
 b = math.radians(CAM["bear"]); fwd = np.array([-math.sin(b), -math.cos(b), 0]); side = np.array([-math.cos(b), math.sin(b), 0])
-for f in FR:
+def frame(f):
     T1 = time.time(); t_ = f/FPS; sp = sep(t_); z = np.load(f"{SIM}/{f:04d}.npz"); live = np.full(len(mc), -1); live[z["i"]] = np.arange(len(z["i"])); Rm = rot(z["q"]); rs = wave(t_)
     for o in upper: o.location.z = sp
     for o, u, inv, rel, rest, ff, up in rigid:
@@ -97,7 +101,17 @@ for f in FR:
     # light of the impact
     i = min(f, len(LOG) - 1); spark.location = cpos[i] + [0, 0, 0] - fwd*14; spark.data.energy = 9e5*min(1.6, cnt[i]/3)*(.75 + .25*shake(t_*3, 4)) if t_ > T_CONTACT else 0; core.location = (0, 0, sp*.5)
     fl = max(0, t_ - T_SHOCK); core.data.energy = (6e7*math.exp(-fl/.35) + 1.4e7*math.exp(-fl/1.6))*(t_ >= T_SHOCK)
-    shell.scale = [max(rs, .01)]*3; shell.location = (0, 0, sp*.45); shell.hide_render = rs == 0 or rs > push - 12;  T2 = time.time()
+    shell.scale = [max(rs, .01)]*3; shell.location = (0, 0, sp*.45); shell.hide_render = rs == 0 or rs > push - 12
+if FLAT:                                        # one animation render, so the untouched city stays on the GPU
+    b_ = bits.data.color_attributes.new(name="flat", type="BYTE_COLOR", domain="CORNER"); bits.data.color_attributes.active_color = b_; shell.hide_render = True
+    def step(scene, *_):
+        f = scene.frame_current; frame(f); shell.hide_render = True; z = np.load(f"{SIM}/{f:04d}.npz"); c = np.ones((30000, 24, 4), np.float32); c[:len(z["bc"]), :, :3] = z["bc"][:, None]; bits.data.color_attributes["flat"].data.foreach_set("color", c.ravel()); bits.data.update()
+    bpy.app.handlers.frame_change_pre.append(step); sc.frame_start, sc.frame_end, sc.frame_step = FR[0], FR[-1], (FR[1] - FR[0] if len(FR) > 1 else 1)
+    for k in FORMATS:
+        T1 = time.time(); sc.camera = cams[k]; sc.render.resolution_x, sc.render.resolution_y = RES[k]; sc.render.resolution_percentage = SCALE; os.makedirs(f"{OUT}/{k}", exist_ok=True); sc.render.filepath = f"{OUT}/{k}/####.png"; bpy.ops.render.render(animation=True); print(f"TIME {k} {len(FR)} frames {time.time()-T1:.0f}s", flush=True)
+    sys.exit()
+for f in FR:
+    frame(f); t_ = f/FPS; T1 = T2 = time.time()
     for look in os.environ.get("LOOKS", "").split(","):    # sky:sun:exposure[:dust], for comparing looks
       if look:
         L_ = [float(x) for x in look.split(":")]; setval("sky", L_[0]); SUNS[0].data.energy = L_[1]; SUNS[1].data.energy = L_[1]*.62; sc.view_settings.exposure = L_[2]

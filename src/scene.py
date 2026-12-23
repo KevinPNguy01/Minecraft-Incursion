@@ -1,7 +1,8 @@
 """Blender side: curved cities, materials, dusk sky, cameras. Imported by still.py and film.py."""
-import bpy, json, math, sys
+import bpy, json, math, os, sys
 import numpy as np
 K = "D:/planets-colliding/cache"
+FLAT = os.environ.get("FLAT") == "1"             # quick preview: plain colours, no lighting (Workbench)
 R = 3000.0                                       # planet radius in blocks: slight curvature
 
 def bend(p, R=R):
@@ -40,6 +41,8 @@ def mesh(name, d, sel=None, heat=False, mat=None):
     att("tile", "FLOAT_VECTOR", np.c_[g("tile"), np.zeros(n)], "vector")
     att("avg", "FLOAT_COLOR", np.c_[g("avg"), np.where(kind == 1, 1., np.where(kind == 3, .9, 0.))], "color")
     att("emit", "FLOAT_COLOR", np.c_[g("emit"), np.ones(n)], "color")
+    if FLAT:                                     # Workbench shows corner colours only
+        c = me.color_attributes.new(name="flat", type="BYTE_COLOR", domain="CORNER"); c.data.foreach_set("color", np.repeat(np.c_[g("avg"), np.ones(n)].astype(np.float32), 4, 0).ravel()); me.color_attributes.active_color = c
     if heat: att("heat", "FLOAT", np.zeros(n), "value")
     me.materials.append(mat or CITY()); me.update(calc_edges=True)
     ob = bpy.data.objects.new(name, me); bpy.context.scene.collection.objects.link(ob); return ob
