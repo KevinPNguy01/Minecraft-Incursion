@@ -31,6 +31,8 @@ for li, name in enumerate(("low1", "low2", "up1", "up2", "low4", "up4")):
             u, inv = np.unique(ix[s], return_inverse=True); rigid.append((o, u, inv, d["pos"][s] - mc[ix[s]][:, None], d["pos"][s], int(ff[s[0]]), up)); a = b
     else: ob.append(mesh(name, d))
     if up: upper += [o for o in ob if o]
+    for o in ob:                               # a second, invisible-sized user keeps Cycles from re-baking moved objects
+        if o and up: q_ = bpy.data.objects.new(o.name + "_i", o.data); q_.scale = (1e-6,)*3; q_.location = (0, 0, -2000); sc.collection.objects.link(q_)
     del d
 print(f"TIME load {time.time()-T0:.0f}s, {len(rigid)} moving groups, {sum(len(r[2]) for r in rigid)/1e6:.1f}M moving quads", flush=True)
 # ---- dust sprites and loose blocks: fixed-size meshes, updated every frame
@@ -60,7 +62,7 @@ m, t = new_mat("shell"); lw = t.node("LayerWeight"); lw.inputs[0].default_value 
 a = t.node("AddShader"); t.link(t.node("BsdfTransparent").outputs[0], a.inputs[0]); t.link(e.outputs[0], a.inputs[1]); o = t.node("OutputMaterial"); t.link(a.outputs[0], o.inputs[0]); shell.data.materials.append(m); shell.visible_shadow = False; m.cycles.emission_sampling = "NONE"
 def lamp(n, c, r): l = bpy.data.lights.new(n, "POINT"); l.color = c; l.shadow_soft_size = r; o = bpy.data.objects.new(n, l); sc.collection.objects.link(o); return o
 spark, core = lamp("spark", (1., .42, .14), 9), lamp("core", (1., .6, .32), 45)
-az = math.radians(268); world(az); sun(az, math.radians(8)); cams = {"wide": camera("wide", 17, 16, 9), "tall": camera("tall", 21, 9, 16)}; RES = {"wide": (1920, 1080), "tall": (1080, 1920)}
+az = math.radians(268); world(az); sun(az, math.radians(8)); cams = {"wide": camera("wide", 17, 16, 9), "tall": camera("tall", 21, 9, 16), "both": camera("both", 17, 16, 9)}; RES = {"wide": (1920, 1080), "tall": (1080, 1920), "both": (1920, 1560)}   # both: cropped to the two formats for the mock
 smooth = lambda k, w: np.convolve(np.r_[np.full(w, LOG[0, k]), LOG[:, k], np.full(w, LOG[-1, k])], np.ones(2*w+1)/(2*w+1), "valid"); cnt = smooth(1, 4); cpos = np.stack([smooth(k, 8) for k in (3, 4, 5)], -1)
 def shake(t, s): return sum(math.sin(t*w + s*p)*a for w, p, a in ((7.1, 1.3, .5), (12.7, 2.1, .3), (23.3, 4.7, .2)))
 b = math.radians(CAM["bear"]); fwd = np.array([-math.sin(b), -math.cos(b), 0]); side = np.array([-math.cos(b), math.sin(b), 0])
