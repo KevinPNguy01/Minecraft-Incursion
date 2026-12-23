@@ -111,7 +111,8 @@ if FLAT:                                        # one animation render, so the u
         T1 = time.time(); sc.camera = cams[k]; sc.render.resolution_x, sc.render.resolution_y = RES[k]; sc.render.resolution_percentage = SCALE; os.makedirs(f"{OUT}/{k}", exist_ok=True); sc.render.filepath = f"{OUT}/{k}/####.png"; bpy.ops.render.render(animation=True); print(f"TIME {k} {len(FR)} frames {time.time()-T1:.0f}s", flush=True)
     sys.exit()
 if os.environ.get("ANIM"):                       # one animation render per format: the city stays on the graphics card between frames (one look only)
-    L_ = [float(x) for x in os.environ["LOOKS"].split(":")]; setval("sky", L_[0]); SUNS[0].data.energy = L_[1]; SUNS[1].data.energy = L_[1]*.62; sc.view_settings.exposure = L_[2]
+    look, _, cy = os.environ["LOOKS"].partition("@"); [setattr(sc.cycles, a, type(getattr(sc.cycles, a))(float(b))) for a, b in (x.split("=") for x in cy.split("&") if x)]; sc.render.use_overwrite = False      # finished frames are kept, so a restart carries on
+    L_ = [float(x) for x in look.split(":")]; setval("sky", L_[0]); SUNS[0].data.energy = L_[1]; SUNS[1].data.energy = L_[1]*.62; sc.view_settings.exposure = L_[2]
     if len(L_) > 3: setval("dust", L_[3])
     if len(L_) > 4: SUNS[0].data.angle = SUNS[1].data.angle = math.radians(L_[4])
     bpy.app.handlers.frame_change_pre.append(lambda scene, *_: frame(scene.frame_current)); LT = [time.time()]
