@@ -18,17 +18,17 @@ for li, n in enumerate(("low1", "low2", "up1", "up2")):
     if li > 1: c = c * [1, -1, -1]
     C.append(c); RAD.append(rad); W.append(np.full(len(ids), li > 1)); LAY.append(np.full(len(ids), li)); LID.append(ids); COL.append(col)
 C, RAD, W, LAY, LID, COL = (np.concatenate(v) for v in (C, RAD, W, LAY, LID, COL)); N = len(C)
-def tergrid(n, up):              # ground height (planet frame, flat) on a 4 m grid over +-1200 m
-    G = np.full((600, 600), -10., np.float32)
+def tergrid(n, up):              # ground height (planet frame, flat) on a 4 m grid over +-1400 m
+    G = np.full((700, 700), -10., np.float32)
     for f in (n + "2", n + "1"):
         z = np.load(f"{K}/{f}.npz"); t = z["terrain"]; ox, oz, s = z["tmeta"]
         i, j = np.meshgrid(np.arange(t.shape[0]), np.arange(t.shape[1]), indexing="ij"); x = j*s + ox; y = -(i*s + oz)
         if up: y = -y
-        a = ((x + 1200) // 4).astype(int); b = ((y + 1200) // 4).astype(int); k = (a >= 0) & (a < 600) & (b >= 0) & (b < 600); G[a[k], b[k]] = t[k]
+        a = ((x + 1400) // 4).astype(int); b = ((y + 1400) // 4).astype(int); k = (a >= 0) & (a < 700) & (b >= 0) & (b < 700); G[a[k], b[k]] = t[k]
     return G
 TL, TU = tergrid("low", 0), tergrid("up", 1)
 print(f"{N} pieces, {time.time()-T0:.0f}s", flush=True)
-CS = 8.; NX = 270; NZ = 100; X0 = -1080.; ZL = -260.; ZU = -720.        # hash grids, one per planet frame
+CS = 8.; NX = 330; NZ = 100; X0 = -1320.; ZL = -260.; ZU = -720.        # hash grids, one per planet frame
 @nb.njit(cache=True)
 def cell(x, y, z, z0):
     i, j, k = int((x - X0) / CS), int((y - X0) / CS), int((z - z0) / CS)
@@ -76,8 +76,8 @@ def step(t, dt, sp, vs, rs0, rs1, shock, C, RAD, W, P, V, Q, O, S, H, head, nxt,
                     if hit >= 0: break
                 if hit >= 0: break
             if hit >= 0: break
-        gi, gj = int((x + 1200) / 4), int((y + 1200) / 4); ground = False
-        if hit < 0 and 0 <= gi < 600 and 0 <= gj < 600 and z < TL[gi, gj] - (x*x + y*y) / R2 + 2: ground = True
+        gi, gj = int((x + 1400) / 4), int((y + 1400) / 4); ground = False
+        if hit < 0 and 0 <= gi < 700 and 0 <= gj < 700 and z < TL[gi, gj] - (x*x + y*y) / R2 + 2: ground = True
         if hit < 0 and not ground: continue
         r = (x*x + y*y) ** .5 + 1e-3; u = np.random.random(); sc = 6 + 16*u + (34*np.random.random() if u > .93 else 0)
         an = np.random.random() * 6.283; out = 5 + 9*np.random.random()
@@ -112,9 +112,9 @@ def step(t, dt, sp, vs, rs0, rs1, shock, C, RAD, W, P, V, Q, O, S, H, head, nxt,
             z = C[i,2] + sp if (W[i] and S[i] == 0) else (C[i,2] if S[i] == 0 else P[i,2])
             x, y = (C[i,0], C[i,1]) if S[i] == 0 else (P[i,0], P[i,1]); r = (x*x + y*y) ** .5 + 1e-3
             if rs0 <= r < rs1:
-                b = 85*np.exp(-r/650) + 28; f = .55 + .8*np.random.random(); up = (abs(np.random.normal())*22 + 4) * (-1 if W[i] else 1)
+                b = 85*np.exp(-r/1000) + 28; f = .55 + .8*np.random.random(); up = (abs(np.random.normal())*22 + 4) * (-1 if W[i] else 1)
                 if S[i] == 0:
-                    if np.random.random() < 1.05 - r/1500: free(i, x/r*b*f + np.random.normal()*9, y/r*b*f + np.random.normal()*9, up, 1.6, .5 if np.random.random() < .15 else 0., sp, P, V, Q, O, S, H, C, W)
+                    if np.random.random() < 1.05 - r/2200: free(i, x/r*b*f + np.random.normal()*9, y/r*b*f + np.random.normal()*9, up, 1.6, .5 if np.random.random() < .15 else 0., sp, P, V, Q, O, S, H, C, W)
                 else:
                     S[i] = 1; V[i,0] += x/r*b*f*1.2; V[i,1] += y/r*b*f*1.2; V[i,2] += up*.5; H[i] = max(H[i], .4)
     # 4. free pieces: each planet pulls on its own side, air is squeezed outwards
@@ -131,8 +131,8 @@ def step(t, dt, sp, vs, rs0, rs1, shock, C, RAD, W, P, V, Q, O, S, H, head, nxt,
         ang = (O[i,0]**2 + O[i,1]**2 + O[i,2]**2) ** .5*dt
         if ang > 1e-6:
             sn = np.sin(ang/2)*dt/ang; dq[0] = np.cos(ang/2); dq[1] = O[i,0]*sn; dq[2] = O[i,1]*sn; dq[3] = O[i,2]*sn; qmul(dq, Q[i].copy(), Q[i])
-        gi, gj = int((P[i,0] + 1200)/4), int((P[i,1] + 1200)/4)
-        if not (0 <= gi < 600 and 0 <= gj < 600): continue
+        gi, gj = int((P[i,0] + 1400)/4), int((P[i,1] + 1400)/4)
+        if not (0 <= gi < 700 and 0 <= gj < 700): continue
         fz = TL[gi,gj] + zl + RAD[i]*.4; cz = zu - TU[gi,gj] - RAD[i]*.4
         if P[i,2] < fz or P[i,2] > cz:
             low = P[i,2] < fz; P[i,2] = fz if low else cz; rel = V[i,2] if low else V[i,2] + vs
@@ -155,6 +155,7 @@ def puff(p, v, s, l, h):
 def bits(p, v, h):
     global bk
     n = len(p); i = (bk + np.arange(n)) % BN; bk += n; B["p"][i] = p; B["v"][i] = v; B["a"][i] = 0; B["s"][i] = rng.choice([1., 1., 1.5, 2., 3.], n); B["h"][i] = h; B["c"][i] = COL[rng.integers(0, N, n)]
+def ring(m): return np.where(rng.random(m) < .6, np.pi/2 - np.radians(CAM["bear"]) + rng.uniform(-.75, .75, m), rng.random(m)*6.283)     # most of the wave dust goes where the camera sees it
 VX = 6.
 @nb.njit(parallel=True, cache=True)
 def splat(p, s, w, h, o, shp):
@@ -173,7 +174,7 @@ def volume(sp):
     al = D["a"] < D["l"]; p = D["p"][al]
     if not len(p): return {}
     a = D["a"][al]; l = D["l"][al]; s = D["s"][al]*(.55 + 1.5*(1 - np.exp(-a/2.2))); w = np.minimum(a/.25, 1)*(1 - a/l)**1.2*(D["s"][al]/s)**1.3
-    ok = (np.abs(p[:, 0]) < 960) & (np.abs(p[:, 1]) < 960); p, s, w, h = p[ok], s[ok], w[ok], D["h"][al][ok]
+    ok = (np.abs(p[:, 0]) < 1340) & (np.abs(p[:, 1]) < 1340); p, s, w, h = p[ok], s[ok], w[ok], D["h"][al][ok]
     if not len(p): return {}
     lo = np.floor((p.min(0) - s.max())/VX)*VX; lo[2] = max(lo[2], -160); hi = p.max(0) + s.max(); hi[2] = min(hi[2], sp + 170); shp = tuple(np.maximum(np.ceil((hi - lo)/VX).astype(int), 4))
     d, f = splat(p, s, w, h, lo, shp); return dict(vd=(np.minimum(d, 6)*40).astype(np.uint8), vf=(np.minimum(f/np.maximum(d, 1e-3), 1)*255).astype(np.uint8), vo=lo)
@@ -191,9 +192,9 @@ for f in range(n):
         if len(fr_) and not sh:
             e = fr_[rng.integers(0, len(fr_), min(26, 1 + len(fr_)//30))]; m = len(e); puff(P[e] + rng.normal(0, 2, (m, 3)), V[e]*.35, rng.uniform(7, 19, m), rng.uniform(5, 11, m), np.zeros(m))
         if sh and t < T_HIT + .5:
-            m = 230; an = rng.random(m)*6.283; r = np.maximum(wave(t) - rng.exponential(38, m), 1); hh = rng.random(m); zz = -r*r/2/R + hh*(sp + r*r/R); d_ = np.stack([np.cos(an), np.sin(an)], -1)
+            m = 230; an = ring(m); r = np.maximum(wave(t) - rng.exponential(38, m), 1); hh = rng.random(m); zz = -r*r/2/R + hh*(sp + r*r/R); d_ = np.stack([np.cos(an), np.sin(an)], -1)
             puff(np.c_[d_*r[:, None], zz], np.c_[d_*WAVE*.72, rng.normal(0, 8, m)], rng.uniform(26, 58, m), rng.uniform(2.5, 5, m), (rng.random(m) < .4*np.exp(-r/150))*.9)
-            m = 60; an = rng.random(m)*6.283; r = wave(t) + rng.uniform(-30, 15, m); d_ = np.stack([np.cos(an), np.sin(an)], -1); zz = -r*r/2/R + rng.random(m)*(sp + r*r/R)
+            m = 60; an = ring(m); r = wave(t) + rng.uniform(-30, 15, m); d_ = np.stack([np.cos(an), np.sin(an)], -1); zz = -r*r/2/R + rng.random(m)*(sp + r*r/R)
             bits(np.c_[d_*r[:, None], zz], np.c_[d_*(WAVE*rng.uniform(.5, 1., m))[:, None], rng.normal(0, 14, m)], rng.random(m) < .25)
         gap = sp + 20
         for q, drag in ((D, .5), (B, .1)):

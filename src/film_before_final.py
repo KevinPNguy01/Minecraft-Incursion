@@ -12,7 +12,9 @@ if FLAT:
     sc.render.engine = "BLENDER_WORKBENCH"; s_ = sc.display.shading; s_.light = "STUDIO"; s_.color_type = "VERTEX"; s_.show_cavity = True; s_.cavity_type = "SCREEN"; s_.background_type = "VIEWPORT"; s_.background_color = (.50, .66, .85); sc.display.render_aa = "FXAA"; sc.view_settings.view_transform = "Standard"; sc.view_settings.look = "None"
 meta = np.load(SIM + "/meta.npz"); LOG = meta["log"]; mc, mlay, mlid, mfirst = (meta[k] for k in ("c", "layer", "lid", "first"))
 rigid = []; upper = []                            # rigid: (object, faces' piece index, rest corners - centre, first frame, is upper)
-last = max(FR)
+WALK = os.environ.get("SHOT") == "walk"      # the ground shot (walk.py), before anything has touched
+if WALK: import walk; FINE["low1"] = (58., -207., 75.)
+last = 0 if WALK else max(FR)
 def plates(name, up):
     """rubble ground under everything that can be torn off"""
     z = np.load(f"{K}/{name}.npz"); t = z["terrain"]; ox, oz, s = z["tmeta"]; k = int(8 // s); n, m = t.shape[0]//k, t.shape[1]//k
@@ -22,9 +24,10 @@ def plates(name, up):
     x, y, h = x[ok], y[ok], h[ok]; q = np.stack([np.stack([x + a*8, y - b*8, h], -1) for a, b in ((0, 1), (1, 1), (1, 0), (0, 0))], 1).astype(np.float32)
     N = len(q); q = bend(q); q = flip(q) if up else q; uv = np.tile(np.array([[0, 0], [8, 0], [8, 8], [0, 8]], np.float32), (N, 1, 1))
     return dict(pos=q, uv=uv, tile=np.tile(TILE, (N, 1)), avg=np.tile([.11, .095, .085], (N, 1)), kind=np.zeros(N, np.uint8), emit=np.zeros((N, 3)))
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__))); TILE = np.array(json.load(open(K + "/atlas.json"))["rubble"], np.float32)
-for li, name in enumerate(("low1", "low2", "up1", "up2", "low4", "up4")):
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__))); TILE = np.array(json.load(open(K + "/atlas.json"))["rubble"][:2], np.float32)
+for li, name in enumerate(("low1", "low2", "up1", "up2", "low4", "up4", "low8", "up8")):
     d = load(name); up = name.startswith("up"); ob = []
+    if FLAT and up: d["avg"] = np.minimum(d["avg"]*1.7, 1)      # preview light comes from above; even out the upper city
     if FLAT and name == "up1": p_ = d["pos"][:, 0]; d["avg"] = d["avg"].copy(); d["avg"][(np.abs(p_[:, :2]).max(1) < 36) & (p_[:, 2] < -50)] = (.80, .66, .25)
     if li < 4:
         sel = np.nonzero(mlay == li)[0]; ix = np.full(len(d["chunk"]), -1); m = d["chunk"] > 0; ix[m] = sel[np.searchsorted(mlid[sel], d["chunk"][m])]
@@ -51,7 +54,7 @@ drift = t.vmath("ADD", ob, t.node("CombineXYZ").outputs[0]); DRIFT = [n for n in
 nz = t.node("TexNoise"); t.link(drift, nz.inputs["Vector"]); nz.inputs["Scale"].default_value = 1/34; nz.inputs["Detail"].default_value = 5.; nz.inputs["Roughness"].default_value = .62
 dn = t.math("SUBTRACT", t.math("MULTIPLY", at("density"), t.rng(nz.outputs[0], .30, .68, .1, 1.7)), .10); dn = t.math("MULTIPLY", t.math("MAXIMUM", dn, 0.), val(t, "dust", .055))
 vp = t.node("VolumePrincipled"); vp.inputs["Color"].default_value = (.80, .755, .69, 1); t.link(dn, vp.inputs["Density"]); vp.inputs["Density Attribute"].default_value = ""; vp.inputs["Anisotropy"].default_value = .25
-hh = at("heat"); vp.inputs["Emission Color"].default_value = (1., .36, .09, 1); t.link(t.math("MULTIPLY", dn, t.math("MULTIPLY", t.math("POWER", hh, 1.5), 30.)), vp.inputs["Emission Strength"]); o = t.node("OutputMaterial"); t.link(vp.outputs[0], o.inputs["Volume"])
+hh = at("heat"); vp.inputs["Emission Color"].default_value = (1., .36, .09, 1); t.link(t.math("MULTIPLY", dn, t.math("MULTIPLY", t.math("POWER", hh, 1.5), 16.)), vp.inputs["Emission Strength"]); o = t.node("OutputMaterial"); t.link(vp.outputs[0], o.inputs["Volume"])
 dv = bpy.data.volumes.new("dust"); dv.materials.append(m); dv.render.space = "WORLD"; dust = bpy.data.objects.new("dust", dv); sc.collection.objects.link(dust); VDB = OUT + "/vdb"; os.makedirs(VDB, exist_ok=True)
 def set_dust(z, f):
     dust.hide_render = "vd" not in z.files
@@ -76,12 +79,12 @@ world(); cu, cl = bpy.data.collections.new("upper"), bpy.data.collections.new("l
 for o in list(sc.collection.objects):
     if o.type in ("MESH", "VOLUME") and o is not shell: (cu if o.name.startswith("up") else cl).objects.link(o)
 # noon on both worlds: the lower city is not eclipsed by the other planet, and the upper one has its own sun
-SUNS = sun("sun", SUN_AZ, SUN_EL, 4.2, cl, cl), sun("sun2", SUN_AZ, -math.radians(38), 2.6, cu, cu); cams = {"wide": camera("wide", 17, 16, 9), "tall": camera("tall", 21, 9, 16), "both": camera("both", 17, 16, 9)}; RES = {"wide": (1920, 1080), "tall": (1080, 1920), "both": (1920, 1560)}   # both: cropped to the two formats for the mock
+SUNS = sun("sun", SUN_AZ, SUN_EL, 4.2, cl, cl), sun("sun2", SUN_AZ, -math.radians(38), 2.6, cu, cu); cams = {"wide": camera("wide", CAM["wide"], 16, 9), "tall": camera("tall", CAM["tall"], 9, 16), "both": camera("both", CAM["wide"], 16, 9)}; RES = {"wide": (1920, 1080), "tall": (1080, 1920), "both": (1920, 1560)}   # both: cropped to the two formats for the mock
 smooth = lambda k, w: np.convolve(np.r_[np.full(w, LOG[0, k]), LOG[:, k], np.full(w, LOG[-1, k])], np.ones(2*w+1)/(2*w+1), "valid"); cnt = smooth(1, 4); cpos = np.stack([smooth(k, 8) for k in (3, 4, 5)], -1)
 def shake(t, s): return sum(math.sin(t*w + s*p)*a for w, p, a in ((7.1, 1.3, .5), (12.7, 2.1, .3), (23.3, 4.7, .2)))
 b = math.radians(CAM["bear"]); fwd = np.array([-math.sin(b), -math.cos(b), 0]); side = np.array([-math.cos(b), math.sin(b), 0])
 def frame(f):
-    T1 = time.time(); t_ = f/FPS; sp = sep(t_); z = np.load(f"{SIM}/{f:04d}.npz"); live = np.full(len(mc), -1); live[z["i"]] = np.arange(len(z["i"])); Rm = rot(z["q"]); rs = wave(t_)
+    T1 = time.time(); t_ = 0. if WALK else f/FPS; sp = walk.sep(f/FPS) if WALK else sep(t_); z = np.load(f"{SIM}/{0 if WALK else f:04d}.npz"); live = np.full(len(mc), -1); live[z["i"]] = np.arange(len(z["i"])); Rm = rot(z["q"]); rs = wave(t_)
     for o in upper: o.location.z = sp
     for o, u, inv, rel, rest, ff, up in rigid:
         if f < ff and not o.get("dirty"): continue
@@ -89,19 +92,25 @@ def frame(f):
         v = np.einsum("nij,nkj->nki", M[inv], rel, optimize=True) + P[inv][:, None]; o.data.vertices.foreach_set("co", v.astype(np.float32).ravel())
         h = np.zeros(len(u), np.float32); h[on] = z["h"][k[on]]; o.data.attributes["heat"].data.foreach_set("value", h[inv]); o.data.update(); o["dirty"] = 1
     # camera: rooftop height, slow push in, tilting down with the falling planet; shaking grows with the damage
-    push = CAM["dist"] + 45*(1 - t_/T_END); near = max(0., 1 - abs(rs - push)/260) if rs else 0; amp = .12*min(1, max(0, (t_ - T_CONTACT)/2)) + .55*max(0, (t_ - 12)/6)**2*(t_ < T_SHOCK) + (1.2 + 5*near if t_ >= T_SHOCK else 0)
-    pos = bend(np.array([push*math.sin(b), push*math.cos(b), CAM["h"]])).astype(float) + (side*shake(t_, 1) + np.array([0, 0, 1])*shake(t_, 2))*amp*.6
+    q_ = float(np.interp(t_, [0, T_CONTACT, T_SHOCK, T_END], [0, 3.3, 18, 22]))      # the camera move was laid out on the 22 s cut
+    push = CAM["dist"] + 45*(1 - q_/22); near = max(0., 1 - abs(rs - push)/260) if rs else 0; amp = .12*min(1, max(0, (q_ - 3.3)/2)) + .55*max(0, (q_ - 12)/6)**2*(t_ < T_SHOCK) + (1.2 + 5*near if t_ >= T_SHOCK else 0)
+    pos = np.array([push*math.sin(b), push*math.cos(b), sp/2]) + (side*shake(t_, 1) + np.array([0, 0, 1])*shake(t_, 2))*amp*.6
     for k in FORMATS:
-        pt = np.interp(t_, [0, T_CONTACT, 9, 15, T_SHOCK, T_END], [23, 21, 17, 13, 11, 9] if k == "wide" else [27, 25, 21, 16, 13, 11]) + shake(t_, 3)*amp*.35; p = math.radians(pt); yw = shake(t_, 5)*amp*.004
+        pt = shake(t_, 3)*amp*.35; p = math.radians(pt); yw = shake(t_, 5)*amp*.004
         aim(cams[k], pos.tolist(), (pos + 100*((fwd + side*yw)*math.cos(p) + np.array([0, 0, 1])*math.sin(p))).tolist(), (0, 0, 1), shake(t_, 7)*amp*.004)
+    if WALK:
+        walk.place(f/FPS, cams, FORMATS)
+        if frame.still: return                   # nothing has broken yet: touching any mesh makes Cycles reload the whole city
+        frame.still = True
     set_dust(z, f); DRIFT.inputs[2].default_value = -t_*1.5
     n = len(z["bp"]); v = np.zeros((30000, 6, 4, 3), np.float32); v[:] = [0, 0, -900]; i = z["bi"]; ax = np.stack([np.sin(i*1.7), np.cos(i*2.3), np.sin(i*3.1)], -1); ax /= np.linalg.norm(ax, axis=1)[:, None] + 1e-6; w = z["ba"]*(1 + i % 4)*.8
     v[:n] = np.einsum("nij,fkj->nfki", rot(np.c_[np.cos(w/2), ax*np.sin(w/2)[:, None]]), CUBE)*z["bs"][:, None, None, None] + z["bp"][:, None, None]; bits.data.vertices.foreach_set("co", v.ravel())
     c = np.ones((30000, 6, 4), np.float32); c[:n, :, :3] = z["bc"][:, None]; h = np.zeros((30000, 6), np.float32); h[:n] = z["bh"][:, None]; bits.data.attributes["col"].data.foreach_set("color", c.ravel()); bits.data.attributes["heat"].data.foreach_set("value", h.ravel()); bits.data.update()
     # light of the impact
-    i = min(f, len(LOG) - 1); spark.location = cpos[i] + [0, 0, 0] - fwd*14; spark.data.energy = 9e5*min(1.6, cnt[i]/3)*(.75 + .25*shake(t_*3, 4)) if t_ > T_CONTACT else 0; core.location = (0, 0, sp*.5)
-    fl = max(0, t_ - T_SHOCK); core.data.energy = (6e7*math.exp(-fl/.35) + 1.4e7*math.exp(-fl/1.6))*(t_ >= T_SHOCK)
+    i = min(f, len(LOG) - 1); spark.location = cpos[i] + [0, 0, 0] - fwd*14; spark.data.energy = 3.5e5*min(1.6, cnt[i]/3)*(.75 + .25*shake(t_*3, 4)) if t_ > T_CONTACT else 0; core.location = (0, 0, sp*.5)
+    fl = max(0, t_ - T_SHOCK); core.data.energy = 1.4e7*min(1, fl/.8)*math.exp(-fl/2.5)
     shell.scale = [max(rs, .01)]*3; shell.location = (0, 0, sp*.45); shell.hide_render = rs == 0 or rs > push - 12
+frame.still = False
 if FLAT:                                        # one animation render, so the untouched city stays on the GPU
     b_ = bits.data.color_attributes.new(name="flat", type="BYTE_COLOR", domain="CORNER"); bits.data.color_attributes.active_color = b_; shell.hide_render = True
     def step(scene, *_):
