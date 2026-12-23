@@ -110,6 +110,15 @@ if FLAT:                                        # one animation render, so the u
     for k in FORMATS:
         T1 = time.time(); sc.camera = cams[k]; sc.render.resolution_x, sc.render.resolution_y = RES[k]; sc.render.resolution_percentage = SCALE; os.makedirs(f"{OUT}/{k}", exist_ok=True); sc.render.filepath = f"{OUT}/{k}/####.png"; bpy.ops.render.render(animation=True); print(f"TIME {k} {len(FR)} frames {time.time()-T1:.0f}s", flush=True)
     sys.exit()
+if os.environ.get("ANIM"):                       # one animation render per format: the city stays on the graphics card between frames (one look only)
+    L_ = [float(x) for x in os.environ["LOOKS"].split(":")]; setval("sky", L_[0]); SUNS[0].data.energy = L_[1]; SUNS[1].data.energy = L_[1]*.62; sc.view_settings.exposure = L_[2]
+    if len(L_) > 3: setval("dust", L_[3])
+    if len(L_) > 4: SUNS[0].data.angle = SUNS[1].data.angle = math.radians(L_[4])
+    bpy.app.handlers.frame_change_pre.append(lambda scene, *_: frame(scene.frame_current)); LT = [time.time()]
+    def wrote(*_): n = time.time(); print(f"TIME f{sc.frame_current} {n-LT[0]:.1f}s", flush=True); LT[0] = n
+    bpy.app.handlers.render_write.append(wrote); sc.frame_start, sc.frame_end, sc.frame_step = FR[0], FR[-1], (FR[1] - FR[0] if len(FR) > 1 else 1)
+    for k in FORMATS: sc.camera = cams[k]; sc.render.resolution_x, sc.render.resolution_y = RES[k]; sc.render.resolution_percentage = SCALE; os.makedirs(f"{OUT}/{k}", exist_ok=True); sc.render.filepath = f"{OUT}/{k}/####.png"; bpy.ops.render.render(animation=True)
+    sys.exit()
 for f in FR:
     frame(f); t_ = f/FPS; T1 = T2 = time.time()
     for look in os.environ.get("LOOKS", "").split(","):    # sky:sun:exposure[:dust[:sun size in degrees]], for comparing looks
