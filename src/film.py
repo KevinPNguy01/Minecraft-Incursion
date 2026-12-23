@@ -112,10 +112,11 @@ if FLAT:                                        # one animation render, so the u
     sys.exit()
 for f in FR:
     frame(f); t_ = f/FPS; T1 = T2 = time.time()
-    for look in os.environ.get("LOOKS", "").split(","):    # sky:sun:exposure[:dust], for comparing looks
+    for look in os.environ.get("LOOKS", "").split(","):    # sky:sun:exposure[:dust[:sun size in degrees]], for comparing looks
       if look:
         L_ = [float(x) for x in look.split(":")]; setval("sky", L_[0]); SUNS[0].data.energy = L_[1]; SUNS[1].data.energy = L_[1]*.62; sc.view_settings.exposure = L_[2]
         if len(L_) > 3: setval("dust", L_[3])
+        if len(L_) > 4: SUNS[0].data.angle = SUNS[1].data.angle = math.radians(L_[4])     # size of the sun: bigger = softer shadows
       for k in FORMATS:
         sc.camera = cams[k]; sc.render.resolution_x, sc.render.resolution_y = RES[k]; sc.render.resolution_percentage = SCALE; os.makedirs(f"{OUT}/{k}", exist_ok=True); sc.render.filepath = f"{OUT}/{k}/{f:04d}{look.replace(':', '_')}.png"; bpy.ops.render.render(write_still=True)
     print(f"TIME f{f} t={t_:.1f} update {T2-T1:.1f}s render {time.time()-T2:.1f}s", flush=True)
