@@ -3,7 +3,7 @@ import sys, os, time, math; sys.path.insert(0, os.path.dirname(os.path.abspath(_
 from scene import *
 from timeline import *
 import io
-from PIL_free import particle_atlas
+import openvdb
 A = sys.argv[sys.argv.index("--") + 1:]; OUT, SCALE, SAMPLES = A[0], int(A[1]), int(A[2])
 FR = [int(x) for x in A[3].split(",")] if ":" not in A[3] else list(range(*[int(x) for x in A[3].split(":")]))
 FORMATS = (A[4] if len(A) > 4 else "wide,tall").split(","); SIM = "D:/planets-colliding/simdata"; os.makedirs(OUT, exist_ok=True)
@@ -41,15 +41,21 @@ def soup(name, n, mat, uv=None, atts=()):
     me.uv_layers.new(name="UVMap").data.foreach_set("uv", np.tile(np.array([0, 0, 1, 0, 1, 1, 0, 1], np.float32), n))
     for k, t in atts: me.attributes.new(k, t, "FACE")
     me.materials.append(mat); me.update(calc_edges=True); o = bpy.data.objects.new(name, me); sc.collection.objects.link(o); return o
-pa, PN = particle_atlas(K + "/particles.npy"); img = bpy.data.images.new("particles", pa.shape[1], pa.shape[0], alpha=True); img.pixels.foreach_set(pa[::-1].astype(np.float32).ravel()); img.pack(); img.alpha_mode = "CHANNEL_PACKED"
-m, t = new_mat("dust"); at = lambda k: t.node("Attribute", attribute_name=k)
-ti = t.node("TexImage", interpolation="Closest"); ti.image = img; s_ = t.node("SeparateXYZ"); t.link(t.node("UVMap").outputs[0], s_.inputs[0]); cb = t.node("CombineXYZ")
-t.link(t.math("DIVIDE", t.math("ADD", s_.outputs[0], at("frame").outputs["Fac"]), float(PN)), cb.inputs[0]); t.link(s_.outputs[1], cb.inputs[1]); t.link(cb.outputs[0], ti.inputs[0])
-df = t.node("BsdfDiffuse"); df.inputs[0].default_value = (.36, .28, .235, 1); tl = t.node("BsdfTranslucent"); tl.inputs[0].default_value = (.36, .27, .21, 1); mx = t.node("MixShader"); mx.inputs[0].default_value = .45; t.link(df.outputs[0], mx.inputs[1]); t.link(tl.outputs[0], mx.inputs[2])
-h = at("heat").outputs["Fac"]; em = t.node("Emission"); t.link(t.mix(t.rng(h, .1, .9), (.9, .1, .015, 1), (1., .5, .14, 1)), em.inputs[0]); t.link(t.math("ADD", .05, t.math("MULTIPLY", t.math("POWER", h, 1.6), 9.)), em.inputs[1])
-ad = t.node("AddShader"); t.link(mx.outputs[0], ad.inputs[0]); t.link(em.outputs[0], ad.inputs[1]); tr = t.node("BsdfTransparent"); mm = t.node("MixShader")
-t.link(t.math("GREATER_THAN", t.math("MULTIPLY", ti.outputs["Alpha"], 1.), .5), mm.inputs[0]); t.link(tr.outputs[0], mm.inputs[1]); t.link(fogged(t, ad.outputs[0]), mm.inputs[2]); o = t.node("OutputMaterial"); t.link(mm.outputs[0], o.inputs[0]); m.cycles.emission_sampling = "NONE"
-dust = soup("dust", 14000, m, atts=(("frame", "FLOAT"), ("heat", "FLOAT")))
+# dust: a real volume, lit by the sun, with fine billows added in the shader
+m, t = new_mat("dust"); ob = t.node("TexCoord").outputs["Object"]; at = lambda k: t.node("Attribute", attribute_name=k).outputs["Fac"]
+drift = t.vmath("ADD", ob, t.node("CombineXYZ").outputs[0]); DRIFT = [n for n in t.n if n.bl_idname == "ShaderNodeCombineXYZ"][0]
+nz = t.node("TexNoise"); t.link(drift, nz.inputs["Vector"]); nz.inputs["Scale"].default_value = 1/34; nz.inputs["Detail"].default_value = 5.; nz.inputs["Roughness"].default_value = .62
+dn = t.math("SUBTRACT", t.math("MULTIPLY", at("density"), t.rng(nz.outputs[0], .30, .68, .1, 1.7)), .10); dn = t.math("MULTIPLY", t.math("MAXIMUM", dn, 0.), val(t, "dust", .055))
+vp = t.node("VolumePrincipled"); vp.inputs["Color"].default_value = (.80, .755, .69, 1); t.link(dn, vp.inputs["Density"]); vp.inputs["Density Attribute"].default_value = ""; vp.inputs["Anisotropy"].default_value = .25
+hh = at("heat"); vp.inputs["Emission Color"].default_value = (1., .36, .09, 1); t.link(t.math("MULTIPLY", dn, t.math("MULTIPLY", t.math("POWER", hh, 1.5), 30.)), vp.inputs["Emission Strength"]); o = t.node("OutputMaterial"); t.link(vp.outputs[0], o.inputs["Volume"])
+dv = bpy.data.volumes.new("dust"); dv.materials.append(m); dv.render.space = "WORLD"; dust = bpy.data.objects.new("dust", dv); sc.collection.objects.link(dust); VDB = OUT + "/vdb"; os.makedirs(VDB, exist_ok=True)
+def set_dust(z, f):
+    dust.hide_render = "vd" not in z.files
+    if dust.hide_render: return
+    gs = []
+    for k, n, q in (("vd", "density", 1/40), ("vf", "heat", 1/255)):
+        g = openvdb.FloatGrid(); g.copyFromArray(z[k].astype(np.float32)*q); g.name = n; x = openvdb.createLinearTransform(voxelSize=6.); x.postTranslate(tuple(float(v) + 3 for v in z["vo"])); g.transform = x; g.gridClass = openvdb.GridClass.FOG_VOLUME; gs.append(g)
+    p = f"{VDB}/{f:04d}.vdb"; openvdb.write(p, grids=gs); dv.filepath = p; dv.grids.load()
 m, t = new_mat("bits"); p = t.node("BsdfPrincipled"); at = lambda k: t.node("Attribute", attribute_name=k); t.link(at("col").outputs["Color"], p.inputs["Base Color"]); p.inputs["Roughness"].default_value = .85
 h = at("heat").outputs["Fac"]; t.link(t.mix(h, (1., .15, .02, 1), (1., .55, .2, 1)), p.inputs["Emission Color"]); t.link(t.math("MULTIPLY", t.math("POWER", h, 2.), 16.), p.inputs["Emission Strength"]); o = t.node("OutputMaterial"); t.link(fogged(t, p.outputs[0]), o.inputs[0]); m.cycles.emission_sampling = "NONE"
 bits = soup("bits", 30000*6, m, atts=(("col", "FLOAT_COLOR"), ("heat", "FLOAT")))
@@ -58,11 +64,15 @@ def rot(q):
     w, x, y, z = q.T; return np.stack([1-2*(y*y+z*z), 2*(x*y-w*z), 2*(x*z+w*y), 2*(x*y+w*z), 1-2*(x*x+z*z), 2*(y*z-w*x), 2*(x*z-w*y), 2*(y*z+w*x), 1-2*(x*x+y*y)], -1).reshape(-1, 3, 3)
 # ---- shock front: a thin glowing shell
 bpy.ops.mesh.primitive_uv_sphere_add(segments=128, ring_count=64, radius=1); shell = bpy.context.object; bpy.ops.object.shade_smooth()
-m, t = new_mat("shell"); lw = t.node("LayerWeight"); lw.inputs[0].default_value = .5; e = t.node("Emission"); e.inputs[0].default_value = (1., .74, .5, 1); t.link(t.math("MULTIPLY", t.math("POWER", lw.outputs["Facing"], 5.), val(t, "shell", 0.)), e.inputs[1])
-a = t.node("AddShader"); t.link(t.node("BsdfTransparent").outputs[0], a.inputs[0]); t.link(e.outputs[0], a.inputs[1]); o = t.node("OutputMaterial"); t.link(a.outputs[0], o.inputs[0]); shell.data.materials.append(m); shell.visible_shadow = False; m.cycles.emission_sampling = "NONE"
+m, t = new_mat("shell"); e = t.node("BsdfRefraction"); e.inputs["Roughness"].default_value = 0.; e.inputs["IOR"].default_value = 1.035; o = t.node("OutputMaterial"); t.link(e.outputs[0], o.inputs[0]); shell.data.materials.append(m)   # pressure front: only bends the light
+for k in ("shadow", "diffuse", "glossy", "volume_scatter"): setattr(shell, "visible_" + k, False)
 def lamp(n, c, r): l = bpy.data.lights.new(n, "POINT"); l.color = c; l.shadow_soft_size = r; o = bpy.data.objects.new(n, l); sc.collection.objects.link(o); return o
 spark, core = lamp("spark", (1., .42, .14), 9), lamp("core", (1., .6, .32), 45)
-az = math.radians(268); world(az); sun(az, math.radians(8)); cams = {"wide": camera("wide", 17, 16, 9), "tall": camera("tall", 21, 9, 16), "both": camera("both", 17, 16, 9)}; RES = {"wide": (1920, 1080), "tall": (1080, 1920), "both": (1920, 1560)}   # both: cropped to the two formats for the mock
+world(); cu, cl = bpy.data.collections.new("upper"), bpy.data.collections.new("lower")
+for o in list(sc.collection.objects):
+    if o.type in ("MESH", "VOLUME") and o is not shell: (cu if o.name.startswith("up") else cl).objects.link(o)
+# noon on both worlds: the lower city is not eclipsed by the other planet, and the upper one has its own sun
+SUNS = sun("sun", SUN_AZ, SUN_EL, 4.2, cl, cl), sun("sun2", SUN_AZ, -math.radians(38), 2.6, cu, cu); cams = {"wide": camera("wide", 17, 16, 9), "tall": camera("tall", 21, 9, 16), "both": camera("both", 17, 16, 9)}; RES = {"wide": (1920, 1080), "tall": (1080, 1920), "both": (1920, 1560)}   # both: cropped to the two formats for the mock
 smooth = lambda k, w: np.convolve(np.r_[np.full(w, LOG[0, k]), LOG[:, k], np.full(w, LOG[-1, k])], np.ones(2*w+1)/(2*w+1), "valid"); cnt = smooth(1, 4); cpos = np.stack([smooth(k, 8) for k in (3, 4, 5)], -1)
 def shake(t, s): return sum(math.sin(t*w + s*p)*a for w, p, a in ((7.1, 1.3, .5), (12.7, 2.1, .3), (23.3, 4.7, .2)))
 b = math.radians(CAM["bear"]); fwd = np.array([-math.sin(b), -math.cos(b), 0]); side = np.array([-math.cos(b), math.sin(b), 0])
@@ -80,18 +90,18 @@ for f in FR:
     for k in FORMATS:
         pt = np.interp(t_, [0, T_CONTACT, 9, 15, T_SHOCK, T_END], [23, 21, 17, 13, 11, 9] if k == "wide" else [27, 25, 21, 16, 13, 11]) + shake(t_, 3)*amp*.35; p = math.radians(pt); yw = shake(t_, 5)*amp*.004
         aim(cams[k], pos.tolist(), (pos + 100*((fwd + side*yw)*math.cos(p) + np.array([0, 0, 1])*math.sin(p))).tolist(), (0, 0, 1), shake(t_, 7)*amp*.004)
-    n = min(len(z["dp"]), 14000); right, upv = side, np.array([0, 0, 1.]); c4 = np.array([[-1, -1], [1, -1], [1, 1], [-1, 1]])/2.; v = np.zeros((14000, 4, 3), np.float32); v[:] = [0, 0, -900]
-    an = (z["di"][:n]*2.399) % 6.283 + z["da"][:n]*.6*np.where(z["di"][:n] % 2, 1, -1); ca, sa = np.cos(an)[:, None], np.sin(an)[:, None]; X = c4[:, 0]*ca - c4[:, 1]*sa; Y = c4[:, 0]*sa + c4[:, 1]*ca
-    ds = z["ds"][:n].copy(); ds *= np.clip(np.linalg.norm(z["dp"][:n] - pos, axis=1)/60, 0, 1) if rs < push else 1
-    v[:n] = z["dp"][:n, None] + ds[:, None, None]*(X[..., None]*right + Y[..., None]*upv); dust.data.vertices.foreach_set("co", v.ravel())
-    fr = np.zeros(14000, np.float32); fr[:n] = np.clip((z["da"][:n]*PN).astype(int), 0, PN - 1); hh = np.zeros(14000, np.float32); hh[:n] = z["dh"][:n]; dust.data.attributes["frame"].data.foreach_set("value", fr); dust.data.attributes["heat"].data.foreach_set("value", hh); dust.data.update()
+    set_dust(z, f); DRIFT.inputs[2].default_value = -t_*1.5
     n = len(z["bp"]); v = np.zeros((30000, 6, 4, 3), np.float32); v[:] = [0, 0, -900]; i = z["bi"]; ax = np.stack([np.sin(i*1.7), np.cos(i*2.3), np.sin(i*3.1)], -1); ax /= np.linalg.norm(ax, axis=1)[:, None] + 1e-6; w = z["ba"]*(1 + i % 4)*.8
     v[:n] = np.einsum("nij,fkj->nfki", rot(np.c_[np.cos(w/2), ax*np.sin(w/2)[:, None]]), CUBE)*z["bs"][:, None, None, None] + z["bp"][:, None, None]; bits.data.vertices.foreach_set("co", v.ravel())
     c = np.ones((30000, 6, 4), np.float32); c[:n, :, :3] = z["bc"][:, None]; h = np.zeros((30000, 6), np.float32); h[:n] = z["bh"][:, None]; bits.data.attributes["col"].data.foreach_set("color", c.ravel()); bits.data.attributes["heat"].data.foreach_set("value", h.ravel()); bits.data.update()
     # light of the impact
     i = min(f, len(LOG) - 1); spark.location = cpos[i] + [0, 0, 0] - fwd*14; spark.data.energy = 9e5*min(1.6, cnt[i]/3)*(.75 + .25*shake(t_*3, 4)) if t_ > T_CONTACT else 0; core.location = (0, 0, sp*.5)
     fl = max(0, t_ - T_SHOCK); core.data.energy = (6e7*math.exp(-fl/.35) + 1.4e7*math.exp(-fl/1.6))*(t_ >= T_SHOCK)
-    shell.scale = [max(rs, .01)]*3; shell.location = (0, 0, sp*.45); shell.hide_render = rs == 0 or rs > push - 12; setval("shell", 5*math.exp(-fl/1.2)); sc.view_settings.exposure = .45; T2 = time.time()
-    for k in FORMATS:
-        sc.camera = cams[k]; sc.render.resolution_x, sc.render.resolution_y = RES[k]; sc.render.resolution_percentage = SCALE; os.makedirs(f"{OUT}/{k}", exist_ok=True); sc.render.filepath = f"{OUT}/{k}/{f:04d}.png"; bpy.ops.render.render(write_still=True)
+    shell.scale = [max(rs, .01)]*3; shell.location = (0, 0, sp*.45); shell.hide_render = rs == 0 or rs > push - 12;  T2 = time.time()
+    for look in os.environ.get("LOOKS", "").split(","):    # sky:sun:exposure[:dust], for comparing looks
+      if look:
+        L_ = [float(x) for x in look.split(":")]; setval("sky", L_[0]); SUNS[0].data.energy = L_[1]; SUNS[1].data.energy = L_[1]*.62; sc.view_settings.exposure = L_[2]
+        if len(L_) > 3: setval("dust", L_[3])
+      for k in FORMATS:
+        sc.camera = cams[k]; sc.render.resolution_x, sc.render.resolution_y = RES[k]; sc.render.resolution_percentage = SCALE; os.makedirs(f"{OUT}/{k}", exist_ok=True); sc.render.filepath = f"{OUT}/{k}/{f:04d}{look.replace(':', '_')}.png"; bpy.ops.render.render(write_still=True)
     print(f"TIME f{f} t={t_:.1f} update {T2-T1:.1f}s render {time.time()-T2:.1f}s", flush=True)

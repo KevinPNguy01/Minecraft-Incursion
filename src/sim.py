@@ -147,7 +147,7 @@ def step(t, dt, sp, vs, rs0, rs1, shock, C, RAD, W, P, V, Q, O, S, H, head, nxt,
 P = C.copy(); V = np.zeros((N, 3)); Q = np.zeros((N, 4)); Q[:, 0] = 1; O = np.zeros((N, 3)); S = np.zeros(N, np.int8); H = np.zeros(N)
 head, nxt = link(C, W); first = np.full(N, 9999, np.int32); ev = np.zeros((4000, 3))
 # dust puffs (Minecraft smoke sprites) and single loose blocks
-DN = 14000; D = dict(p=np.zeros((DN, 3)), v=np.zeros((DN, 3)), a=np.full(DN, 99.), l=np.ones(DN), s=np.zeros(DN), h=np.zeros(DN)); dk = 0
+DN = 26000; D = dict(p=np.zeros((DN, 3)), v=np.zeros((DN, 3)), a=np.full(DN, 99.), l=np.ones(DN), s=np.zeros(DN), h=np.zeros(DN)); dk = 0
 BN = 30000; B = dict(p=np.zeros((BN, 3)), v=np.zeros((BN, 3)), a=np.full(BN, 99.), s=np.zeros(BN), h=np.zeros(BN), c=np.zeros((BN, 3))); bk = 0
 def puff(p, v, s, l, h):
     global dk
@@ -155,6 +155,28 @@ def puff(p, v, s, l, h):
 def bits(p, v, h):
     global bk
     n = len(p); i = (bk + np.arange(n)) % BN; bk += n; B["p"][i] = p; B["v"][i] = v; B["a"][i] = 0; B["s"][i] = rng.choice([1., 1., 1.5, 2., 3.], n); B["h"][i] = h; B["c"][i] = COL[rng.integers(0, N, n)]
+VX = 6.
+@nb.njit(parallel=True, cache=True)
+def splat(p, s, w, h, o, shp):
+    d = np.zeros(shp, np.float32); f = np.zeros(shp, np.float32); L = 32
+    for part in nb.prange(L):                      # slabs along x, so threads never share a voxel
+        x0, x1 = shp[0]*part//L, shp[0]*(part + 1)//L
+        for n in range(len(p)):
+            r = max(s[n]*.62, VX*1.05)/VX; c = (p[n] - o)/VX
+            for i in range(max(x0, int(c[0] - r)), min(x1, int(c[0] + r) + 2)):
+                for j in range(max(0, int(c[1] - r)), min(shp[1], int(c[1] + r) + 2)):
+                    for k in range(max(0, int(c[2] - r)), min(shp[2], int(c[2] + r) + 2)):
+                        q = ((i + .5 - c[0])**2 + (j + .5 - c[1])**2 + (k + .5 - c[2])**2)/(r*r)
+                        if q < 1: v = w[n]*(1 - q)**2; d[i, j, k] += v; f[i, j, k] += v*h[n]
+    return d, f
+def volume(sp):
+    al = D["a"] < D["l"]; p = D["p"][al]
+    if not len(p): return {}
+    a = D["a"][al]; l = D["l"][al]; s = D["s"][al]*(.55 + 1.5*(1 - np.exp(-a/2.2))); w = np.minimum(a/.25, 1)*(1 - a/l)**1.2*(D["s"][al]/s)**1.3
+    ok = (np.abs(p[:, 0]) < 960) & (np.abs(p[:, 1]) < 960); p, s, w, h = p[ok], s[ok], w[ok], D["h"][al][ok]
+    if not len(p): return {}
+    lo = np.floor((p.min(0) - s.max())/VX)*VX; lo[2] = max(lo[2], -160); hi = p.max(0) + s.max(); hi[2] = min(hi[2], sp + 170); shp = tuple(np.maximum(np.ceil((hi - lo)/VX).astype(int), 4))
+    d, f = splat(p, s, w, h, lo, shp); return dict(vd=(np.minimum(d, 6)*40).astype(np.uint8), vf=(np.minimum(f/np.maximum(d, 1e-3), 1)*255).astype(np.uint8), vo=lo)
 SUB = 2; n = int(T_END*FPS); log = []; ft = 0; dt = 1/FPS/SUB
 for f in range(n):
     tot = 0
@@ -162,12 +184,15 @@ for f in range(n):
         t = (f + u/SUB)/FPS; sp = sep(t); vs = (sep(t) - sep(t + dt))/dt; sh = t >= T_SHOCK
         ne = step(t, dt, sp, vs, wave(t) if t - dt >= T_SHOCK else 0., wave(t + dt), sh, C, RAD, W, P, V, Q, O, S, H, head, nxt, TL, TU, ev, f*SUB + u); tot += ne
         if ne:
-            e = ev[rng.integers(0, ne, min(26, 3 + ne//3))]; m = len(e); an = rng.random(m)*6.283
-            puff(e + rng.normal(0, 4, (m, 3)), np.stack([np.cos(an)*9, np.sin(an)*9, rng.normal(0, 4, m) - vs*.2], -1), rng.uniform(7, 19, m), rng.uniform(3, 7, m), rng.random(m) < .35)
+            e = ev[rng.integers(0, ne, min(40, 5 + ne//2))]; m = len(e); an = rng.random(m)*6.283
+            puff(e + rng.normal(0, 4, (m, 3)), np.stack([np.cos(an)*9, np.sin(an)*9, rng.normal(0, 4, m) - vs*.2], -1), rng.uniform(9, 24, m), rng.uniform(6, 13, m), (rng.random(m) < .12)*.7)
             e = ev[rng.integers(0, ne, min(60, 6 + ne))]; m = len(e); v = rng.normal(0, 1, (m, 3)); v *= (rng.uniform(8, 48, m)/np.linalg.norm(v, axis=1))[:, None]; bits(e, v, rng.random(m) < .5)
+        fr_ = np.nonzero(S == 1)[0]
+        if len(fr_) and not sh:
+            e = fr_[rng.integers(0, len(fr_), min(14, 1 + len(fr_)//60))]; m = len(e); puff(P[e] + rng.normal(0, 2, (m, 3)), V[e]*.35, rng.uniform(5, 13, m), rng.uniform(4, 9, m), np.zeros(m))
         if sh and t < T_HIT + .5:
-            m = 95; an = rng.random(m)*6.283; r = wave(t) - rng.uniform(0, 45, m); hh = rng.random(m); zz = -r*r/2/R + hh*(sp + r*r/R); d_ = np.stack([np.cos(an), np.sin(an)], -1)
-            puff(np.c_[d_*r[:, None], zz], np.c_[d_*WAVE*.72, rng.normal(0, 8, m)], rng.uniform(26, 58, m), rng.uniform(2.5, 5, m), rng.random(m) < .55*np.exp(-r/260))
+            m = 230; an = rng.random(m)*6.283; r = np.maximum(wave(t) - rng.exponential(38, m), 1); hh = rng.random(m); zz = -r*r/2/R + hh*(sp + r*r/R); d_ = np.stack([np.cos(an), np.sin(an)], -1)
+            puff(np.c_[d_*r[:, None], zz], np.c_[d_*WAVE*.72, rng.normal(0, 8, m)], rng.uniform(26, 58, m), rng.uniform(2.5, 5, m), (rng.random(m) < .4*np.exp(-r/150))*.9)
             m = 60; an = rng.random(m)*6.283; r = wave(t) + rng.uniform(-30, 15, m); d_ = np.stack([np.cos(an), np.sin(an)], -1); zz = -r*r/2/R + rng.random(m)*(sp + r*r/R)
             bits(np.c_[d_*r[:, None], zz], np.c_[d_*(WAVE*rng.uniform(.5, 1., m))[:, None], rng.normal(0, 14, m)], rng.random(m) < .25)
         gap = sp + 20
@@ -179,9 +204,9 @@ for f in range(n):
     first[(S > 0) & (first == 9999)] = f; a = np.nonzero(S)[0]
     nr = ev[:max(1, min(ne, 4000))]; log.append((f/FPS, tot, len(a), *(nr.mean(0) if ne else (0, 0, sp*.36))))
     if f % (FPS//ofps) == 0:
-        al = D["a"] < D["l"]; bl = B["a"] < 9
-        np.savez(f"{OUT}/{f:04d}.npz", i=a.astype(np.int32), p=P[a].astype(np.float32), q=Q[a].astype(np.float32), h=H[a].astype(np.float32),
-                 dp=D["p"][al].astype(np.float32), ds=(D["s"]*(.45 + 1.3*(1 - np.exp(-D["a"]/1.6))))[al].astype(np.float32), da=(D["a"]/D["l"])[al].astype(np.float32), dh=D["h"][al].astype(np.float32), di=np.nonzero(al)[0],
+        bl = B["a"] < 9
+        np.savez_compressed(f"{OUT}/{f:04d}.npz", i=a.astype(np.int32), p=P[a].astype(np.float32), q=Q[a].astype(np.float32), h=H[a].astype(np.float32),
+                 **volume(sp),
                  bp=B["p"][bl].astype(np.float32), bs=B["s"][bl].astype(np.float32), bh=B["h"][bl].astype(np.float32), bc=B["c"][bl].astype(np.float32), bi=np.nonzero(bl)[0], ba=B["a"][bl].astype(np.float32))
     if f % 48 == 0: print(f"t={f/FPS:4.1f} sep={sp:6.0f} contacts={tot:5d} loose={len(a):6d} dust={int((D['a']<D['l']).sum())} {time.time()-T0:.0f}s", flush=True)
 np.savez(f"{OUT}/meta.npz", c=C.astype(np.float32), layer=LAY, lid=LID, first=first, log=np.array(log)); print("done", time.time()-T0)

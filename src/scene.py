@@ -70,7 +70,13 @@ class NT:
         for i, x in enumerate((v, a, b, c, d)): s.put(n.inputs[i], x)
         return n.outputs[0]
 
-FOG = {"density": 1 / 5200, "color": (.62, .34, .27, 1), "start": 250.}
+FOG = {"density": 1 / 6500, "start": 120.}
+SUN_AZ, SUN_EL = math.radians(158), math.radians(52)          # Tokyo, around noon
+def sky(nt, d, horizon=False):
+    """physical atmosphere; below eye level (the planets curve away) the horizon haze carries on"""
+    s = nt.node("SeparateXYZ"); nt.link(d, s.inputs[0]); c = nt.node("CombineXYZ"); nt.link(s.outputs[0], c.inputs[0]); nt.link(s.outputs[1], c.inputs[1])
+    nt.put(c.inputs[2], .035 if horizon else nt.math("MAXIMUM", s.outputs[2], .035)); k = nt.node("TexSky"); k.sky_type = "MULTIPLE_SCATTERING"; k.sun_disc = False
+    k.sun_elevation = SUN_EL; k.sun_rotation = SUN_AZ; k.air_density = 1.; k.aerosol_density = 1.2; k.ozone_density = 1.; nt.link(nt.vmath("NORMALIZE", c.outputs[0]), k.inputs[0]); return k.outputs[0], s
 VAL = {}                                          # value nodes that film.py animates: name -> list of sockets
 def val(nt, k, v): n = nt.node("Value"); n.outputs[0].default_value = v; VAL.setdefault(k, []).append(n.outputs[0]); return n.outputs[0]
 def setval(k, v):
@@ -81,7 +87,7 @@ def fogged(nt, shader):
     cam = nt.node("CameraData"); d = nt.math("MAXIMUM", nt.math("SUBTRACT", cam.outputs["View Distance"], FOG["start"]), 0.)
     f = nt.math("SUBTRACT", 1., nt.math("EXPONENT", nt.math("MULTIPLY", d, nt.math("MULTIPLY", val(nt, "fog", FOG["density"]), -1.))))
     lp = nt.node("LightPath"); f = nt.math("MULTIPLY", f, lp.outputs["Is Camera Ray"])
-    e = nt.node("Emission"); e.inputs[0].default_value = FOG["color"]; nt.put(e.inputs[1], val(nt, "fogc", .55))
+    e = nt.node("Emission"); nt.link(sky(nt, nt.vmath("SCALE", nt.node("NewGeometry").outputs["Incoming"], -1.), True)[0], e.inputs[0]); nt.put(e.inputs[1], val(nt, "sky", .1))
     m = nt.node("MixShader"); nt.put(m.inputs[0], f); nt.link(shader, m.inputs[1]); nt.link(e.outputs[0], m.inputs[2]); return m.outputs[0]
 
 def new_mat(name):
@@ -99,39 +105,41 @@ def CITY():
     avg = at("avg"); dist = t.node("CameraData").outputs["View Distance"]
     # far away a texel is smaller than a pixel: fade to the block's average colour, so nothing shimmers
     col = t.mix(t.rng(dist, 220., 700.), im.outputs[0], avg.outputs["Color"])
-    gl = avg.outputs["Alpha"]; col = t.mix(gl, col, t.vmath("SCALE", col, .35))
+    ob = t.node("TexCoord").outputs["Object"]; g1 = t.node("TexNoise"); t.link(ob, g1.inputs["Vector"]); g1.inputs["Scale"].default_value = .045; g1.inputs["Detail"].default_value = 7.; g1.inputs["Roughness"].default_value = .68
+    streak = t.node("TexNoise"); t.link(t.vmath("MULTIPLY", ob, (.55, .55, .035)), streak.inputs["Vector"]); streak.inputs["Detail"].default_value = 3.; streak.inputs["Scale"].default_value = 1.
+    grime = t.math("MULTIPLY", t.rng(g1.outputs[0], .3, .72, .72, 1.12), t.rng(streak.outputs[0], .35, .7, .84, 1.05))
+    gl = avg.outputs["Alpha"]; col = t.mix(gl, t.vmath("SCALE", col, grime), t.vmath("SCALE", col, .10))
     p = t.node("BsdfPrincipled"); t.link(col, p.inputs["Base Color"])
-    t.put(p.inputs["Roughness"], t.math("ADD", .85, t.math("MULTIPLY", gl, -.72)))
-    em = t.vmath("SCALE", at("emit").outputs["Vector"], val(t, "city_light", 1.))
+    t.put(p.inputs["Roughness"], t.math("ADD", t.rng(g1.outputs[0], .3, .7, .92, .7), t.math("MULTIPLY", gl, -.66))); t.put(p.inputs["IOR"], t.math("ADD", 1.42, t.math("MULTIPLY", gl, .45)))
+    bp = t.node("Bump"); bp.inputs["Strength"].default_value = .35; bp.inputs["Distance"].default_value = .12; bw = t.node("RGBToBW"); t.link(im.outputs[0], bw.inputs[0]); t.link(t.math("MULTIPLY", bw.outputs[0], t.rng(dist, 60., 300., 1., 0.)), bp.inputs["Height"]); t.link(bp.outputs[0], p.inputs["Normal"])
+    em = t.vmath("SCALE", at("emit").outputs["Vector"], val(t, "city_light", .05))
     h = at("heat").outputs["Fac"]                 # freshly smashed blocks glow
-    hot = t.vmath("SCALE", t.mix(t.rng(h, .3, 1.), (1., .13, .02, 1), (1., .55, .2, 1)), t.math("MULTIPLY", t.math("POWER", h, 2.), 14.))
+    hot = t.vmath("SCALE", t.mix(t.rng(h, .3, 1.), (1., .13, .02, 1), (1., .55, .2, 1)), t.math("MULTIPLY", t.math("POWER", h, 3.), 5.))
     t.link(t.vmath("ADD", em, hot), p.inputs["Emission Color"]); p.inputs["Emission Strength"].default_value = 1.
     o = t.node("OutputMaterial"); t.link(fogged(t, p.outputs[0]), o.inputs[0]); m.cycles.emission_sampling = "NONE"
     _city = m; return m
 
-def world(sun_az):
-    """dusk sky. The planets curve away below eye level, so the glow continues under the horizon."""
-    w = bpy.data.worlds.new("dusk"); w.use_nodes = True; bpy.context.scene.world = w; t = NT(w.node_tree)
-    d = t.vmath("NORMALIZE", t.node("TexCoord").outputs["Generated"]); s = t.node("SeparateXYZ"); t.link(d, s.inputs[0]); z = s.outputs[2]
-    ramp = t.node("ValToRGB"); t.put(ramp.inputs[0], t.rng(z, -.4, .9, smooth=False)); e = ramp.color_ramp.elements
-    e[0].position = .0; e[0].color = (.75, .27, .10, 1); e[1].position = 1.; e[1].color = (.035, .06, .19, 1)
-    for p, c in ((.2, (.95, .40, .15, 1)), (.36, (.80, .36, .24, 1)), (.55, (.30, .20, .31, 1)), (.75, (.09, .11, .28, 1))): x = e.new(p); x.color = c
-    sv = (math.sin(sun_az), math.cos(sun_az), .02); side = t.math("MAXIMUM", t.vmath("DOT_PRODUCT", d, sv), 0.)
-    col = t.vmath("ADD", ramp.outputs[0], t.vmath("SCALE", (1., .45, .13), t.math("MULTIPLY", t.math("POWER", side, 7.), 1.5)))
-    # streaky clouds
-    q = t.vmath("DIVIDE", d, t.node("CombineXYZ").outputs[0]); cz = t.n[-1]; cc = t.math("ADD", t.math("ABSOLUTE", z), .12)
-    for i in range(3): t.put(cz.inputs[i], cc) if False else None
-    comb = [n for n in t.n if n.bl_idname == "ShaderNodeCombineXYZ"][0]
-    for i in range(3): t.link(cc, comb.inputs[i])
-    no = t.node("TexNoise"); t.link(t.vmath("MULTIPLY", q, (1.1, 1.1, 0)), no.inputs["Vector"]); no.inputs["Detail"].default_value = 8.; no.inputs["Scale"].default_value = 1.3
-    cl = t.math("MULTIPLY", t.rng(no.outputs[0], .5, .72), t.rng(t.math("ABSOLUTE", z), .02, .2)); ccol = t.mix(t.math("POWER", side, 2.), (.42, .22, .26, 1), (1.5, .62, .3, 1))
-    col = t.mix(t.math("MULTIPLY", cl, .7), col, ccol)
-    b = t.node("Background"); t.link(col, b.inputs[0]); t.put(b.inputs[1], val(t, "sky", .8)); o = t.node("OutputWorld"); t.link(b.outputs[0], o.inputs[0])
+def world():
+    w = bpy.data.worlds.new("noon"); w.use_nodes = True; bpy.context.scene.world = w; t = NT(w.node_tree)
+    d = t.vmath("NORMALIZE", t.node("TexCoord").outputs["Generated"]); col, s = sky(t, d); z = s.outputs[2]
+    # fair-weather cloud deck 1.6 km up, on a curved shell; lit side found by sampling again towards the sun
+    q = t.math("DIVIDE", 1., t.math("ADD", t.math("MAXIMUM", z, 0.), .11)); p = t.vmath("MULTIPLY", t.vmath("SCALE", d, q), (1., 1., 0.))
+    def dens(v):
+        n = t.node("TexNoise"); t.link(v, n.inputs["Vector"]); n.inputs["Scale"].default_value = .62; n.inputs["Detail"].default_value = 11.; n.inputs["Roughness"].default_value = .56; n.inputs["Distortion"].default_value = .25
+        m = t.node("TexNoise"); t.link(v, m.inputs["Vector"]); m.inputs["Scale"].default_value = .21; m.inputs["Detail"].default_value = 2.
+        return t.math("ADD", t.math("MULTIPLY", n.outputs[0], .62), t.math("MULTIPLY", m.outputs[0], .38))
+    n0 = dens(p); n1 = dens(t.vmath("ADD", p, (.10*math.sin(SUN_AZ), .10*math.cos(SUN_AZ), 0.)))
+    cover = t.math("MULTIPLY", t.rng(n0, .52, .63), t.rng(z, .0, .10)); lit = t.rng(t.math("SUBTRACT", n0, n1), -.05, .07, .55, 1.); thick = t.rng(n0, .56, .76, 1., .62)
+    cloud = t.vmath("SCALE", (7.6, 7.9, 8.3), t.math("MULTIPLY", lit, thick)); cloud = t.mix(t.rng(z, .02, .3, .55, 0.), cloud, col)      # far clouds sink into the haze
+    b = t.node("Background"); t.link(t.mix(t.math("MULTIPLY", cover, .93), col, cloud), b.inputs[0]); t.put(b.inputs[1], val(t, "sky", .1)); o = t.node("OutputWorld"); t.link(b.outputs[0], o.inputs[0])
 
-def sun(az, el, power=3.2):
-    l = bpy.data.lights.new("sun", "SUN"); l.energy = power; l.color = (1., .56, .28); l.angle = math.radians(1.5)
-    o = bpy.data.objects.new("sun", l); bpy.context.scene.collection.objects.link(o)
-    o.rotation_euler = (math.pi / 2 - el, 0, math.pi - az); return o     # light comes from compass azimuth az
+def sun(name, az, el, power, only=None, skip=None):
+    """only: collection it lights, skip: objects that do not block it"""
+    l = bpy.data.lights.new(name, "SUN"); l.energy = power; l.color = (1., .955, .89); l.angle = math.radians(.53)
+    o = bpy.data.objects.new(name, l); bpy.context.scene.collection.objects.link(o); o.rotation_euler = (math.pi / 2 - el, 0, math.pi - az)
+    if only: o.light_linking.receiver_collection = only
+    if skip: o.light_linking.blocker_collection = skip
+    return o
 
 def setup(samples=48):
     sc = bpy.context.scene
@@ -140,8 +148,8 @@ def setup(samples=48):
     for d in p.devices: d.use = d.type == "OPTIX"
     c = sc.cycles; c.device = "GPU"; c.samples = samples; c.use_adaptive_sampling = True; c.adaptive_threshold = .03
     c.use_denoising = True; c.denoiser = "OPENIMAGEDENOISE"; c.denoising_use_gpu = True; c.denoising_input_passes = "RGB_ALBEDO_NORMAL"
-    c.max_bounces = 3; c.diffuse_bounces = 2; c.glossy_bounces = 2; c.transparent_max_bounces = 24; c.caustics_reflective = False; c.sample_clamp_indirect = 6
-    sc.render.use_persistent_data = True; sc.view_settings.view_transform = "AgX"; sc.view_settings.look = "AgX - Medium High Contrast"
+    c.max_bounces = 3; c.diffuse_bounces = 2; c.glossy_bounces = 2; c.transparent_max_bounces = 8; c.volume_bounces = 2; c.caustics_reflective = False; c.sample_clamp_indirect = 6
+    sc.render.use_persistent_data = True; sc.view_settings.view_transform = "AgX"; sc.view_settings.look = "AgX - Base Contrast"
     return sc
 
 def camera(name, lens, w, h):
