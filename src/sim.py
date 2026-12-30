@@ -2,7 +2,7 @@
 python sim.py [fps of the output]"""
 import sys, os, time, numpy as np, numba as nb
 from timeline import *
-K = "D:/planets-colliding/cache"; OUT = "D:/planets-colliding/simdata2"; os.makedirs(OUT, exist_ok=True)
+K = "D:/planets-colliding/cache"; OUT = SIMDIR; os.makedirs(OUT, exist_ok=True)
 ofps = int(sys.argv[1]) if len(sys.argv) > 1 else FPS
 T0 = time.time(); rng = np.random.default_rng(7)
 def bend(p):
@@ -178,7 +178,7 @@ def volume(sp):
     if not len(p): return {}
     lo = np.floor((p.min(0) - s.max())/VX)*VX; lo[2] = max(lo[2], -160); hi = p.max(0) + s.max(); hi[2] = min(hi[2], sp + 170); shp = tuple(np.maximum(np.ceil((hi - lo)/VX).astype(int), 4))
     d, f = splat(p, s, w, h, lo, shp); return dict(vd=(np.minimum(d, 6)*40).astype(np.uint8), vf=(np.minimum(f/np.maximum(d, 1e-3), 1)*255).astype(np.uint8), vo=lo)
-SITES = {}; SUB = 2; n = int(T_END*FPS); log = []; ft = 0; dt = 1/FPS/SUB
+SITES = {}; SUB = 2 if FPS == 24 else 1; n = int(T_END*FPS); log = []; ft = 0; dt = 1/FPS/SUB
 for f in range(n):
     tot = 0
     for u in range(SUB):
@@ -220,5 +220,5 @@ for f in range(n):
         np.savez_compressed(f"{OUT}/{f:04d}.npz", i=a.astype(np.int32), p=P[a].astype(np.float32), q=Q[a].astype(np.float32), h=H[a].astype(np.float32),
                  **volume(sp),
                  bp=B["p"][bl].astype(np.float32), bs=B["s"][bl].astype(np.float32), bh=B["h"][bl].astype(np.float32), bc=B["c"][bl].astype(np.float32), bi=np.nonzero(bl)[0], ba=B["a"][bl].astype(np.float32))
-    if f % 48 == 0: print(f"t={f/FPS:4.1f} sep={sp:6.0f} contacts={tot:5d} loose={len(a):6d} dust={int((D['a']<D['l']).sum())} {time.time()-T0:.0f}s", flush=True)
+    if f % (2*FPS) == 0: print(f"t={f/FPS:4.1f} sep={sp:6.0f} contacts={tot:5d} loose={len(a):6d} dust={int((D['a']<D['l']).sum())} {time.time()-T0:.0f}s", flush=True)
 np.savez(f"{OUT}/meta.npz", c=C.astype(np.float32), layer=LAY, lid=LID, first=first, log=np.array(log)); print("done", time.time()-T0, "building strikes:", len(SITES)); print(sorted((round(q["t0"], 1), round(float(np.hypot(*q["p"][:2])))) for q in SITES.values())[:40])

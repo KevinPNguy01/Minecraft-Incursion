@@ -11,5 +11,6 @@ hit(){ LOOKS=".045:5:.3:.2:.53$T$B" part hit $1 $2 16; }
 case $1 in
  sample12) walk 120 240; pull 150 270 ;;
  sample3) hit 749 869 ;;
+ clips12) walk 0 420; pull 0 420 ;;
  *) walk 0 420; pull 0 420; hit 749 869; hit 0 240; hit 240 516; hit 516 660; hit 660 749 ;;
 esac; echo "$(date +%T) ALL DONE"

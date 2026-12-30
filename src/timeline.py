@@ -1,6 +1,7 @@
 """Shared timing, so the simulation, the camera and the sound agree."""
-import numpy as np
-R = 24000.0; FPS = 24
+import os, numpy as np
+FPS = int(os.environ.get("FPS", 60)); SIMDIR = "D:/planets-colliding/simdata" + ("2" if FPS == 24 else str(FPS))
+R = 24000.0
 T_CONTACT = 1.0            # antenna tips touch
 T_SHOCK = 10.8             # skylines are crushing all over: from here the squeezed-out dust gathers into a wave
 T_END = 15.0
